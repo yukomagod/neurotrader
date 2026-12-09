@@ -2,7 +2,7 @@
 # Publishes report.json to the orphan branch demo-reports (single commit, force-pushed). Needs GH_TOKEN and GITHUB_REPOSITORY.
 set -e
 d=$(mktemp -d)
-python paper_report.py --json > "$d/report.json"
+python paper_report.py --events follow_events.jsonl --json > "$d/report.json"
 cd "$d"
 git init -q
 git checkout -q -b demo-reports
