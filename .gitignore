@@ -14,3 +14,4 @@ tradebot/backtest_result.json
 tradebot/research_results.json
 tradebot/validate_results.json
 .env*
+tradebot/.venv/
