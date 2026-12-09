@@ -165,3 +165,36 @@ def test_paper_report_json_summary():
     d = paper_report.summary_dict(ev)
     assert d["trades"] == 2 and d["entries"] == 1 and abs(d["win"] - 0.5) < 1e-9 and len(d["last_exits"]) == 2
     assert paper_report.summary_dict([])["trades"] == 0
+
+
+def test_follower_long_short_rules(tmp_path, monkeypatch):
+    import follower as fo
+    now = 10_000.0
+    flat = [(now - 300 + i * 10, 100.0) for i in range(30)]
+    assert fo.entry_side(flat, now, 100.0) == 0                       # nothing moves
+    assert fo.entry_side(flat, now, 100.0 * (1 + fo.UP + 0.001)) == 1   # rising -> buy
+    assert fo.entry_side(flat, now, 100.0 * (1 - fo.UP - 0.001)) == -1  # falling -> sell short
+    assert fo.entry_side(flat[:3], now, 101.0) == 0                   # too little history
+    pl = {"side": 1, "entry": 100.0, "best": 100.0, "ts": now}
+    assert fo.exit_reason(pl, 101.0, now + 5) is None and pl["best"] == 101.0   # still rising: keep
+    assert fo.exit_reason(pl, 101.0 * (1 - fo.TRAIL) - 0.001, now + 6) == "trail"   # starts to fall -> sell at once
+    ps = {"side": -1, "entry": 100.0, "best": 100.0, "ts": now}
+    assert fo.exit_reason(ps, 99.0, now + 5) is None and ps["best"] == 99.0
+    assert fo.exit_reason(ps, 99.0 * (1 + fo.TRAIL) + 0.001, now + 6) == "trail"    # bounce -> buy back at once
+    assert fo.exit_reason({"side": 1, "entry": 100.0, "best": 100.0, "ts": now}, 100.0 * (1 - fo.SL) - 0.01, now + 1) == "SL"
+    assert fo.exit_reason({"side": 1, "entry": 100.0, "best": 100.0, "ts": now}, 100.0, now + fo.HOLD + 1) == "timeout"
+    assert fo.size_frac(Config()) <= Config().position_frac * Config().leverage
+
+
+def test_follower_accounting_and_live_refused(tmp_path, monkeypatch):
+    import follower as fo
+    monkeypatch.setattr(fo, "LOG", str(tmp_path / "f.jsonl"))
+    cfg = Config()
+    s = {"equity": 100.0, "peak": 100.0, "positions": {}, "cool": {}}
+    fo.open_pos(cfg, None, "BTC/USDT", 1, 100.0, s, 1.0)
+    p = s["positions"]["BTC/USDT"]
+    fo.close_pos(cfg, None, "BTC/USDT", p, 100.0, "trail", s, 2.0)     # flat price -> only costs are lost
+    assert s["equity"] < 100.0 and "BTC/USDT" not in s["positions"] and s["cool"]["BTC/USDT"] == 2.0
+    import pytest
+    with pytest.raises(SystemExit):
+        fo.run("live")
