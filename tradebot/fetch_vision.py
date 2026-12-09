@@ -61,13 +61,14 @@ def funding(sym, ym):
 
 
 def grab(fn, *a):
+    """fn returns None for a genuine 404 (month not published). Any other failure is retried and then RAISED:
+    silently dropping a month would leave a hole in the hourly series."""
     for k in range(4):
         try:
             return fn(*a)
         except Exception as e:  # network hiccup
             err = e
-    print("fail", a, err, flush=True)
-    return None
+    raise RuntimeError(f"download failed after retries: {a}: {err}")
 
 
 def fetch(sym, tf="1h", bars=20000, out="data_cache"):
@@ -77,6 +78,8 @@ def fetch(sym, tf="1h", bars=20000, out="data_cache"):
         parts = list(ex.map(lambda ym: grab(klines, s, tf, ym), months(need)))
         fparts = list(ex.map(lambda ym: grab(funding, s, ym), months(need)))
     parts = [p for p in parts if p is not None]
+    if not parts:
+        raise RuntimeError(f"no kline data found for {sym}")
     df = pd.concat(parts).drop_duplicates("ts").set_index("ts").sort_index().tail(bars)
     df.to_csv(f"{out}/{sym.replace('/', '_')}_{tf}.csv")
     fp = [p for p in fparts if p is not None]

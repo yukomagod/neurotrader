@@ -21,7 +21,11 @@ cfg = replace(Config(), leverage=2.0, market="futures", fee=Config().futures_fee
 
 
 def daily(sym, d):
-    r = requests.get(f"https://data.binance.vision/data/spot/daily/klines/{sym}/1h/{sym}-1h-{d}.zip", timeout=60)
+    for k in range(4):
+        r = requests.get(f"https://data.binance.vision/data/spot/daily/klines/{sym}/1h/{sym}-1h-{d}.zip", timeout=60)
+        if r.status_code in (200, 404):
+            break
+    r.raise_for_status() if r.status_code != 404 else None
     if r.status_code == 404:
         return None
     z = zipfile.ZipFile(io.BytesIO(r.content))
@@ -51,9 +55,9 @@ def main():
         idx = d.index if idx is None else idx.intersection(d.index)
     ext = {s: d.loc[idx] for s, d in ext.items()}
     n = len(idx)
-    print(f"known bars {n0}, new forward bars {n - n0} (from {pd.to_datetime(idx[n0], unit='ms')} to {pd.to_datetime(idx[-1], unit='ms')})")
     if n - n0 < 24:
-        print("not enough new data"); return
+        print(f"known bars {n0}, new forward bars {n - n0}: not enough new data"); return
+    print(f"known bars {n0}, new forward bars {n - n0} (from {pd.to_datetime(idx[n0], unit='ms')} to {pd.to_datetime(idx[-1], unit='ms')})")
     F = {s: make_features_ext(d, ext["BTC/USDT"]) for s, d in ext.items()}
     Xs, ys = [], []
     for s, d in ext.items():

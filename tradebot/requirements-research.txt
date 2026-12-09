@@ -1,0 +1,4 @@
+-r requirements.txt
+numba   # optional: ~100x faster simulation (fastsim.py); everything works without it
+lightgbm   # only for research4.py
+joblib

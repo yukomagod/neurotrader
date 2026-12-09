@@ -18,7 +18,6 @@ from model import fit_pooled, predict_pooled
 STATE = "bot_state.json"
 LOG = "events.jsonl"
 MAX_LEVERAGE = 3.0   # hard cap in code, whatever the backtest says
-_last_logged = {}    # symbol -> last bar ts written to the signal journal
 
 
 def log(kind, **kw):
@@ -66,7 +65,7 @@ def data_exchange():
     (api.binance.com is geo-blocked in some regions, e.g. cloud servers: HTTP 451)."""
     opts = {"enableRateLimit": True}
     host = os.getenv("NT_DATA_HOST")
-    px = os.getenv("HTTPS_PROXY") or os.getenv("https_proxy")
+    px = (os.getenv("HTTPS_PROXY") or os.getenv("https_proxy")) if os.getenv("NT_USE_PROXY") else None
     if host:
         opts["options"] = {"fetchCurrencies": False, "defaultType": "spot", "fetchMarkets": ["spot"]}
         if px:
@@ -90,8 +89,8 @@ def make_exchange(cfg, mode):
         raise SystemExit("no API keys: save them in the dashboard or set BINANCE_API_KEY/SECRET")
     cls = ccxt.binanceusdm if cfg.market == "futures" else getattr(ccxt, cfg.exchange)
     opts = {"enableRateLimit": True, "apiKey": k, "secret": sec, "options": {"fetchCurrencies": False}}
-    px = os.getenv("HTTPS_PROXY") or os.getenv("https_proxy")
-    if px:  # e.g. cloud sandbox; harmless elsewhere
+    px = (os.getenv("HTTPS_PROXY") or os.getenv("https_proxy")) if os.getenv("NT_USE_PROXY") else None
+    if px:  # only inside the cloud sandbox: NT_USE_PROXY=1
         opts["httpsProxy"] = px
         if os.path.exists("/root/.ccr/ca-bundle.crt"):
             opts["verify"] = "/root/.ccr/ca-bundle.crt"
@@ -172,6 +171,15 @@ def close_position(cfg, ex, mode, sym, p, price, why, s):
     log("exit", symbol=sym, why=why.replace("-ex", ""), ret=r * lev, price=price, equity=s["equity"])
 
 
+def mark_bar(s, key, sym, bar):
+    """True the first time `bar` is seen for (key, sym); the memory lives in the saved state, so restarts do not repeat it."""
+    d = s.setdefault(key, {})
+    if d.get(sym, 0) >= bar:
+        return False
+    d[sym] = bar
+    return True
+
+
 def is_paused(cfg, s):
     k, r = cfg.selfpause_k, s.get("recent", [])
     return bool(k and len(r) >= k and sum(r) / len(r) < 0)
@@ -200,6 +208,7 @@ def open_position(cfg, ex, mode, sym, price, pr, last_ts, s):
             for typ, px in (("stop_market", sl), ("take_profit_market", tp)):
                 ex.create_order(f, typ, "sell", qty, None,
                                 {"stopPrice": float(ex.price_to_precision(f, px)), "reduceOnly": True})
+    s.setdefault("entered", {})[sym] = int(last_ts)   # no re-entry on the same signal bar after an intra-bar stop-out
     s["positions"][sym] = {"entry": price, "qty": qty, "ts": int(last_ts), "lev": lev, "sl": sl, "tp": tp, "virt": virt}
     print(f"ENTER {sym} x{lev:g} qty={qty:.6f} @ {price} p={pr:.3f}", flush=True)
     log("enter", symbol=sym, price=price, qty=qty, p=pr, lev=lev, equity=s["equity"])
@@ -239,12 +248,11 @@ def manage_symbol(cfg, dex, ex, mode, sym, mdl, btc, s, allow_entry):
     if mdl is None:
         return price
     pr = float(predict_pooled(mdl, df, btc).iloc[-1])
-    if _last_logged.get(sym) != int(last.name):  # forward-test journal: one row per symbol per closed bar
-        _last_logged[sym] = int(last.name)
+    if mark_bar(s, "logged", sym, int(last.name)):  # forward-test journal: one row per symbol per closed bar (survives restarts)
         log("signal", symbol=sym, bar=int(last.name), p=pr, close=price, allowed=bool(allow_entry))
     if not allow_entry:
         return price
-    if pr >= cfg.threshold:
+    if pr >= cfg.threshold and int(last.name) > s.get("entered", {}).get(sym, 0):  # one trade per signal bar, as in the backtest
         open_position(cfg, ex, mode, sym, price, pr, last.name, s)
     return price
 
