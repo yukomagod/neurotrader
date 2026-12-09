@@ -69,9 +69,21 @@ def make_exchange(cfg, mode):
     if not (k and sec):
         raise SystemExit("no API keys: save them in the dashboard or set BINANCE_API_KEY/SECRET")
     cls = ccxt.binanceusdm if cfg.market == "futures" else getattr(ccxt, cfg.exchange)
-    ex = cls({"enableRateLimit": True, "apiKey": k, "secret": sec})
+    opts = {"enableRateLimit": True, "apiKey": k, "secret": sec, "options": {"fetchCurrencies": False}}
+    px = os.getenv("HTTPS_PROXY") or os.getenv("https_proxy")
+    if px:  # e.g. cloud sandbox; harmless elsewhere
+        opts["httpsProxy"] = px
+        if os.path.exists("/root/.ccr/ca-bundle.crt"):
+            opts["verify"] = "/root/.ccr/ca-bundle.crt"
+    ex = cls(opts)
     if mode == "testnet":
-        ex.set_sandbox_mode(True)
+        if cfg.market == "futures":
+            # new ccxt versions refuse set_sandbox_mode() for futures (Binance retired it) -> point the fapi endpoints at the old testnet by hand
+            for name, url in list(ex.urls["api"].items()):
+                if name.startswith("fapi") and "binance.com/" in url:
+                    ex.urls["api"][name] = "https://testnet.binancefuture.com/" + url.split("binance.com/", 1)[1]
+        else:
+            ex.set_sandbox_mode(True)
     ex.load_markets()
     return ex
 
@@ -94,6 +106,15 @@ def gate_live():
         raise SystemExit("live blocked: no symbol passed backtest (run backtest.py)")
 
 
+def cancel_orders(ex, f):
+    """Cancel plain AND conditional (stop/take-profit) orders: cancel_all_orders alone leaves the conditional ones on Binance futures."""
+    for params in ({}, {"trigger": True}):
+        try:
+            ex.cancel_all_orders(f, params=params)
+        except Exception:
+            pass
+
+
 def exchange_position_size(ex, cfg, sym):
     try:
         pos = ex.fetch_positions([tsym(cfg, sym)])
@@ -108,7 +129,7 @@ def close_position(cfg, ex, mode, sym, p, price, why, s):
     virt = p.get("virt", False)
     if ex is not None and not virt and why not in ("SL-ex", "TP-ex"):
         try:
-            ex.cancel_all_orders(tsym(cfg, sym))
+            cancel_orders(ex, tsym(cfg, sym))
         except Exception:
             pass
         params = {"reduceOnly": True} if cfg.market == "futures" else {}
@@ -169,13 +190,15 @@ def manage_symbol(cfg, dex, ex, mode, sym, mdl, btc, s, allow_entry):
     btc = btc.reindex(df.index).ffill()
     last = df.iloc[-1]
     price = float(last["close"])
+    if mode == "testnet" and ex is not None:  # testnet prices differ from the real market: trade/stop on the exchange's own price
+        price = float(ex.fetch_ticker(tsym(cfg, sym))["last"])
     p = s["positions"].get(sym)
     if p:
         if ex is not None and cfg.market == "futures" and not p.get("virt"):
             size = exchange_position_size(ex, cfg, sym)
             if size == 0:  # closed by exchange-side SL/TP
                 try:
-                    ex.cancel_all_orders(tsym(cfg, sym))
+                    cancel_orders(ex, tsym(cfg, sym))
                 except Exception:
                     pass
                 hit_tp = price >= p["entry"]
