@@ -6,7 +6,10 @@ import numpy as np
 import pandas as pd
 
 from config import Config
+import fastsim
 from model import fit, predict_proba
+
+FAST = True   # numba kernel for the common path; set False to force the reference Python loop
 
 
 def simulate(df, proba, cfg, proba_short=None, thr_short=None):
@@ -19,6 +22,14 @@ def simulate(df, proba, cfg, proba_short=None, thr_short=None):
     lev = max(1.0, cfg.leverage)
     sl_d = min(cfg.stop_loss, 1 / lev - 0.005) if lev > 1 else cfg.stop_loss  # never below liquidation
     funding = cfg.funding_8h if getattr(cfg, "market", "spot") == "futures" else 0.0
+    if (proba_short is None and not getattr(cfg, "selfpause_k", 0) and not getattr(cfg, "size_mode", "")
+            and fastsim.kernel is not None and FAST):
+        curve, tr = fastsim.kernel(df["open"].values.astype(float), df["high"].values.astype(float),
+                                   df["low"].values.astype(float), df["close"].values.astype(float),
+                                   proba.values.astype(float), (df.index.values // 86_400_000).astype(np.int64),
+                                   cfg.threshold, cost, sl_d, cfg.take_profit, cfg.horizon, funding, cfg.bar_hours,
+                                   lev, cfg.position_frac, cfg.max_drawdown, cfg.daily_loss_limit)
+        return pd.Series(curve, index=df.index), tr
     thr_s = cfg.threshold if thr_short is None else thr_short
     eq, peak, day_start, cur_day = 1.0, 1.0, 1.0, None
     halted = False
