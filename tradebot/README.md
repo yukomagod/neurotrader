@@ -14,3 +14,6 @@ Live: --mode live + BOT_CONFIRM_LIVE=YES + passed backtest. Ключи толь�
 пишется строка `signal` (symbol, bar, p). Отчёт: `python paper_report.py` (сделки) и
 `python paper_report.py --data data_cache` (пересчёт всех сигналов по правилу SL/TP при порогах 0.55–0.70; свечи
 скачать `python fetch_vision.py`). Выводы делать не раньше 2–3 месяцев и ≥100 сделок. См. RESEARCH.md.
+
+## Демо-счёт
+Тестовая биржа Binance Futures: см. [DEMO.md](DEMO.md) (`python bot.py --mode testnet --all`).
