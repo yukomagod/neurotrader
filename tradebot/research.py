@@ -40,13 +40,14 @@ def model():
                                           l2_regularization=5.0, min_samples_leaf=200, random_state=0)
 
 
-def walk_pooled(dfs, F, horizon, margin, tw, step, purge=True):
+def walk_pooled(dfs, F, horizon, margin, tw, step, purge=True, half=None):
     """purge=True drops the last horizon+1 training rows: their labels look into the block being predicted."""
+    half = CFG.recency_half if half is None else half
     n = len(next(iter(dfs.values())))
     Y = {s: make_labels(d, horizon, margin) for s, d in dfs.items()}
     P = {s: pd.Series(0.0, index=d.index) for s, d in dfs.items()}
     for s0 in range(tw, n, step):
-        Xs, ys = [], []
+        Xs, ys, ws = [], [], []
         for s in SYMS:
             hi = s0 - (horizon + 1 if purge else 0)
             X = F[s].iloc[s0 - tw:hi]
@@ -54,10 +55,11 @@ def walk_pooled(dfs, F, horizon, margin, tw, step, purge=True):
             m = X.notna().all(axis=1) & (y >= 0)
             Xs.append(X[m])
             ys.append(y[m])
-        X, y = pd.concat(Xs), pd.concat(ys)
+            ws.append(0.5 ** (np.arange(len(X))[::-1][m.values] / half) if half else np.ones(int(m.sum())))
+        X, y, w = pd.concat(Xs), pd.concat(ys), np.concatenate(ws)
         if y.nunique() < 2:
             continue
-        mdl = model().fit(X.values, y.values)
+        mdl = model().fit(X.values, y.values, sample_weight=w) if half else model().fit(X.values, y.values)
         e = min(s0 + step, n)
         for s in SYMS:
             Xt = F[s].iloc[s0:e]

@@ -43,18 +43,23 @@ def pooled_model():
 
 
 def fit_pooled(dfs, cfg):
-    """One model for all symbols. dfs: {symbol: ohlcv df on a common index}, must include BTC/USDT."""
+    """One model for all symbols. dfs: {symbol: ohlcv df on a common index}, must include BTC/USDT.
+    Newer samples weigh more (half-life cfg.recency_half bars): adapts faster to regime change."""
+    import numpy as np
     from features import make_features_ext
-    Xs, ys = [], []
+    Xs, ys, ws = [], [], []
+    half = getattr(cfg, "recency_half", 0)
     for s, d in dfs.items():
         X = make_features_ext(d, dfs["BTC/USDT"])
         y = make_labels(d, cfg.horizon, cfg.label_margin)
         m = X.notna().all(axis=1) & (y >= 0)
-        Xs.append(X[m]); ys.append(y[m])
-    X, y = pd.concat(Xs), pd.concat(ys)
+        age = np.arange(len(X))[::-1][m.values]
+        Xs.append(X[m]); ys.append(y[m]); ws.append(0.5 ** (age / half) if half else np.ones(len(age)))
+    X, y, w = pd.concat(Xs), pd.concat(ys), np.concatenate(ws)
     if y.nunique() < 2 or len(y) < 500:
         return None
-    return pooled_model().fit(X.values, y.values)
+    mdl = pooled_model()
+    return mdl.fit(X.values, y.values, sample_weight=w) if half else mdl.fit(X.values, y.values)
 
 
 def predict_pooled(mdl, df, btc):

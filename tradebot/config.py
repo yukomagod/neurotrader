@@ -29,4 +29,5 @@ class Config:
     retrain_every: int = 24 * 7      # bars (backtest walk-forward)
     train_window: int = 6000
     pooled_window: int = 6000    # bars per symbol for the pooled production model
+    recency_half: int = 2000     # training-sample weight half-life in bars (0 = off); research4 variant D
     min_backtest_trades: int = 30
