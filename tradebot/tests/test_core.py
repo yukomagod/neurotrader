@@ -198,3 +198,57 @@ def test_follower_accounting_and_live_refused(tmp_path, monkeypatch):
     import pytest
     with pytest.raises(SystemExit):
         fo.run("live")
+
+
+def test_follower_state_safety(tmp_path, monkeypatch):
+    import follower as fo
+    import pytest
+    monkeypatch.setattr(fo, "STATE", str(tmp_path / "st.json"))
+    cfg = Config()
+    assert fo.load_state(cfg)["equity"] == cfg.start_equity          # no file -> fresh state
+    s = fo.load_state(cfg)
+    s["equity"] = 77.0
+    fo.save_state(s)
+    assert fo.load_state(cfg)["equity"] == 77.0 and not (tmp_path / "st.json.tmp").exists()
+    (tmp_path / "st.json").write_text('{"equity": 7')                  # truncated file
+    with pytest.raises(SystemExit):
+        fo.load_state(cfg)                                              # must not silently reset equity / kill switch
+
+
+class _FakeEx:
+    markets = {"XRP/USDT:USDT": {"limits": {"cost": {"min": 5.0}}}, "BTC/USDT:USDT": {"limits": {"cost": {"min": 100.0}}}}
+
+    def __init__(self, fail_stop=False):
+        self.orders, self.fail_stop = [], fail_stop
+
+    def amount_to_precision(self, f, q): return q
+    def price_to_precision(self, f, p): return p
+    def set_margin_mode(self, *a): pass
+    def set_leverage(self, *a): pass
+
+    def create_market_order(self, f, side, qty, params=None):
+        self.orders.append(("market", side, bool(params)))
+        return {"average": 100.0}
+
+    def create_order(self, *a, **k):
+        if self.fail_stop:
+            raise RuntimeError("stop rejected")
+        self.orders.append(("stop",))
+
+
+def test_follower_open_position_failsafe(tmp_path, monkeypatch):
+    import follower as fo
+    import pytest
+    monkeypatch.setattr(fo, "LOG", str(tmp_path / "f.jsonl"))
+    cfg = Config()
+    s = {"equity": 100.0, "peak": 100.0, "positions": {}, "cool": {}, "skip": {}}
+    ex = _FakeEx(fail_stop=True)
+    with pytest.raises(RuntimeError):                                   # stop rejected -> position is flattened at once
+        fo.open_pos(cfg, ex, "XRP/USDT", 1, 100.0, s, 1.0)
+    assert ex.orders[-1] == ("market", "sell", True) and "XRP/USDT" not in s["positions"] and "XRP/USDT" in s["cool"]
+    with pytest.raises(ValueError):                                     # $20 notional < BTC min notional -> skipped, never retried
+        fo.open_pos(cfg, _FakeEx(), "BTC/USDT", 1, 100000.0, s, 2.0)
+    assert "BTC/USDT" in s["skip"]
+    ex2 = _FakeEx()
+    fo.open_pos(cfg, ex2, "XRP/USDT", -1, 100.0, s, 3.0)                # healthy short: entry + stop, recorded
+    assert ex2.orders[0][:2] == ("market", "sell") and s["positions"]["XRP/USDT"]["side"] == -1
