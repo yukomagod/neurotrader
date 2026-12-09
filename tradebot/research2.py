@@ -67,29 +67,52 @@ def build(dfs, fund, side, groups, label):
     return F, Y
 
 
-def walk(dfs, F, Y, mdl_name):
+def _fit_block(dfs_syms, F, Y, mdl_name, s0, n, stride, fast_bins):
+    """Train on the purged window ending at s0 and predict the next STEP bars. Independent of every other block."""
+    Xs, ys = [], []
+    for s in dfs_syms:
+        # label at bar i needs bars up to i+horizon+1: drop the last horizon+1 rows of the window (no leakage)
+        lo, hi = s0 - TW, s0 - CFG.horizon - 1
+        X, y = F[s].iloc[lo:hi], Y[s].iloc[lo:hi]
+        m = X.notna().all(axis=1) & (y >= 0)
+        Xs.append(X[m]); ys.append(y[m])
+    X, y = pd.concat(Xs), pd.concat(ys)
+    if y.nunique() < 2:
+        return s0, None
+    if stride > 1:  # screening mode: neighbouring hourly rows are near-duplicates
+        X, y = X.iloc[::stride], y.iloc[::stride]
+    mdl = ensemble_model() if mdl_name == "ens" else pooled_model()
+    if fast_bins and mdl_name != "ens":
+        mdl.set_params(max_bins=63)
+    mdl.fit(X.values, y.values)
+    e = min(s0 + STEP, n)
+    out = {}
+    for s in dfs_syms:
+        Xt = F[s].iloc[s0:e]
+        ok = Xt.notna().all(axis=1)
+        arr = np.zeros(e - s0)
+        if ok.any():
+            arr[ok.values] = mdl.predict_proba(Xt[ok].values)[:, 1]
+        out[s] = arr
+    return s0, out
+
+
+def walk(dfs, F, Y, mdl_name, n_jobs=None, stride=1, fast_bins=False):
+    """Walk-forward probabilities. n_jobs>1 runs the (independent) blocks in parallel processes: identical results.
+    stride>1 / fast_bins=True is an APPROXIMATE screening mode (different numbers; confirm finalists with defaults)."""
+    from joblib import Parallel, delayed
+    n_jobs = n_jobs or int(os.environ.get("NT_JOBS", os.cpu_count() or 1))
     n = len(next(iter(dfs.values())))
+    syms = list(dfs)
+    os.environ["OMP_NUM_THREADS"] = "1"   # one math thread per worker; the cores are used by the workers instead
+    res = Parallel(n_jobs=n_jobs)(delayed(_fit_block)(syms, F, Y, mdl_name, s0, n, stride, fast_bins)
+                                  for s0 in range(TW, n, STEP))
     P = {s: pd.Series(0.0, index=d.index) for s, d in dfs.items()}
-    for s0 in range(TW, n, STEP):
-        Xs, ys = [], []
-        for s in dfs:
-            # label at bar i needs bars up to i+horizon+1: drop the last horizon+1 rows of the window (no leakage)
-            lo, hi = s0 - TW, s0 - CFG.horizon - 1
-            X, y = F[s].iloc[lo:hi], Y[s].iloc[lo:hi]
-            m = X.notna().all(axis=1) & (y >= 0)
-            Xs.append(X[m]); ys.append(y[m])
-        X, y = pd.concat(Xs), pd.concat(ys)
-        if y.nunique() < 2:
+    for s0, out in res:
+        if out is None:
             continue
-        mdl = (ensemble_model() if mdl_name == "ens" else pooled_model()).fit(X.values, y.values)
-        e = min(s0 + STEP, n)
-        for s in dfs:
-            Xt = F[s].iloc[s0:e]
-            ok = Xt.notna().all(axis=1)
-            arr = np.zeros(e - s0)
-            if ok.any():
-                arr[ok.values] = mdl.predict_proba(Xt[ok].values)[:, 1]
-            P[s].iloc[s0:e] = arr
+        for s, arr in out.items():
+            P[s].iloc[s0:s0 + len(arr)] = arr
     return P
 
 
