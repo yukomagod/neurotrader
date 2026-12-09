@@ -104,3 +104,16 @@ def test_funding_features_use_only_past_settlements():
     f = funding_features(idx, fund)
     assert np.isnan(f["fund"].iloc[0])                   # nothing settled before bar 1000
     assert f["fund"].iloc[1] == 0.1 and f["fund"].iloc[2] == 0.2 and f["fund"].iloc[3] == 0.3
+
+
+def test_selfpause_virtual_trades_do_not_touch_equity():
+    import bot
+    cfg = Config(selfpause_k=3, market="spot")
+    s = {"equity": 100.0, "peak": 100.0, "positions": {}, "recent": [-0.01, -0.02, 0.005]}
+    assert bot.is_paused(cfg, s)
+    bot.open_position(cfg, None, "paper", "BTC/USDT", 100.0, 0.9, 0, s)
+    assert s["positions"]["BTC/USDT"]["virt"] is True
+    bot.close_position(cfg, None, "paper", "BTC/USDT", s["positions"]["BTC/USDT"], 105.0, "TP", s)
+    assert s["equity"] == 100.0 and "BTC/USDT" not in s["positions"] and s["recent"][-1] > 0
+    s["recent"] = [0.01, 0.01, -0.001]
+    assert not bot.is_paused(cfg, s)
