@@ -31,5 +31,6 @@ class Config:
     pooled_window: int = 6000    # bars per symbol for the pooled production model
     recency_half: int = 0        # training-sample weight half-life in bars (0 = off); research4 variant D
     min_backtest_trades: int = 30
+    trail: float = 0.0           # trailing stop (fraction below the highest high since entry; 0 = off). Research only.
     size_mode: str = ""          # position sizing: "" fixed position_frac | "vol" | "volconf" (never above position_frac)
     selfpause_k: int = 0         # self-monitor (research5 K=20 passed dev but NOT confirmed on new coins, research8) -> off: pause when mean of last K (real or virtual) trades < 0; 0 = off
