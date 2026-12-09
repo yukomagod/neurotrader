@@ -106,8 +106,9 @@ def test_funding_features_use_only_past_settlements():
     assert f["fund"].iloc[1] == 0.1 and f["fund"].iloc[2] == 0.2 and f["fund"].iloc[3] == 0.3
 
 
-def test_selfpause_virtual_trades_do_not_touch_equity():
+def test_selfpause_virtual_trades_do_not_touch_equity(tmp_path, monkeypatch):
     import bot
+    monkeypatch.setattr(bot, "LOG", str(tmp_path / "events.jsonl"))
     cfg = Config(selfpause_k=3, market="spot")
     s = {"equity": 100.0, "peak": 100.0, "positions": {}, "recent": [-0.01, -0.02, 0.005]}
     assert bot.is_paused(cfg, s)
