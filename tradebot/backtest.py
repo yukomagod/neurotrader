@@ -29,13 +29,19 @@ def simulate(df, proba, cfg, proba_short=None, thr_short=None):
     idx = df.index
     o, h, l, c = (df[k].values for k in ("open", "high", "low", "close"))
     p = proba.values
+    mode = getattr(cfg, "size_mode", "")
+    if mode:
+        lr = np.log(df["close"]).diff()
+        v12 = lr.rolling(12).std()
+        ref = v12.rolling(2160, min_periods=240).median().shift(1)
+        vscale = (ref / v12).clip(0.4, 1.0).fillna(1.0).values   # calmer than usual -> full size, wilder -> smaller
     ps = proba_short.values if proba_short is not None else None
     for i in range(len(df)):
         day = idx[i] // 86_400_000
         if day != cur_day:
             cur_day, day_start = day, eq
         if pos is not None:
-            ep, ei, side, virt = pos
+            ep, ei, side, virt, frac = pos
             exit_p = None
             if i > ei:
                 if side > 0:
@@ -63,7 +69,7 @@ def simulate(df, proba, cfg, proba_short=None, thr_short=None):
                     recent.append(r)
                     del recent[:-K]
                 if not virt:
-                    eq *= 1 + cfg.position_frac * lev * r
+                    eq *= 1 + frac * lev * r
                     trades.append(r)
                 pos = None
         peak = max(peak, eq)
@@ -75,11 +81,17 @@ def simulate(df, proba, cfg, proba_short=None, thr_short=None):
             go_s = ps is not None and ps[i] >= thr_s
             if go_l and go_s:
                 go_l, go_s = (p[i] - cfg.threshold) >= (ps[i] - thr_s), (p[i] - cfg.threshold) < (ps[i] - thr_s)
+            fr = cfg.position_frac
+            if mode:
+                conf = 1.0
+                if mode == "volconf":
+                    conf = 0.6 + 0.4 * min(1.0, max(0.0, (max(p[i] - cfg.threshold, 0.0)) / 0.15))
+                fr = cfg.position_frac * vscale[i] * conf
             paused = bool(K and len(recent) >= K and np.mean(recent) < 0)
             if go_l:
-                pos = (o[i + 1], i + 1, 1, paused)
+                pos = (o[i + 1], i + 1, 1, paused, fr)
             elif go_s:
-                pos = (o[i + 1], i + 1, -1, paused)
+                pos = (o[i + 1], i + 1, -1, paused, fr)
     return pd.Series(curve, index=idx), np.array(trades)
 
 
