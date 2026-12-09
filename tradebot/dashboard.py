@@ -42,6 +42,20 @@ def payload():
             "has_keys": os.path.exists(os.path.join(HERE, "keys.json"))}
 
 
+CLOUD_URL = "https://raw.githubusercontent.com/yukomagod/neurotrader/demo-reports/report.json"
+
+
+def cloud():
+    """Report of the cloud demo bot (published hourly by the demo-bot workflow). Read-only, no keys."""
+    import time
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"{CLOUD_URL}?_={int(time.time())}", timeout=10) as r:
+            return json.loads(r.read())
+    except Exception as e:
+        return {"error": str(e)[:200]}
+
+
 def set_halt(v):
     p = os.path.join(HERE, "bot_state.json")
     s = rj("bot_state.json", None)
@@ -63,6 +77,8 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/api/data"):
             self._send(json.dumps(payload()))
+        elif self.path.startswith("/api/cloud"):
+            self._send(json.dumps(cloud()))
         elif self.path in ("/", "/index.html"):
             with open(os.path.join(RES, "dashboard.html"), "rb") as f:
                 self._send(f.read(), "text/html")

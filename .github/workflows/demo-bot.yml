@@ -12,7 +12,7 @@ concurrency:
   group: demo-bot
   cancel-in-progress: false
 permissions:
-  contents: read
+  contents: write   # only to publish report.json to the separate branch demo-reports
   actions: write
 jobs:
   run:
@@ -50,7 +50,11 @@ jobs:
           restore-keys: demo-state-
       - name: run bot (about 5h45m)
         if: steps.chk.outputs.ok == 'yes'
-        run: timeout 20700 python bot.py --mode testnet --all || [ $? -eq 124 ]
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ( while sleep 3600; do bash publish_report.sh || true; done ) &
+          timeout 20700 python bot.py --mode testnet --all || [ $? -eq 124 ]
       - name: save bot state
         if: always() && steps.chk.outputs.ok == 'yes'
         uses: actions/cache/save@v4
@@ -61,10 +65,13 @@ jobs:
           key: demo-state-${{ github.run_id }}
       - name: summary
         if: always() && steps.chk.outputs.ok == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           python paper_report.py | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+          bash publish_report.sh || echo "report publish failed"
       - name: start the next run (24/7 chain)
         if: always() && steps.chk.outputs.ok == 'yes'
         env:

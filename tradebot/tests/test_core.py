@@ -155,3 +155,13 @@ def test_no_reentry_on_same_signal_bar(tmp_path, monkeypatch):
     bot.close_position(cfg, None, "paper", "BTC/USDT", s["positions"]["BTC/USDT"], 98.0, "SL", s)
     assert not (1000 > s["entered"]["BTC/USDT"])   # same bar: entry blocked
     assert 2000 > s["entered"]["BTC/USDT"]         # newer bar: allowed
+
+
+def test_paper_report_json_summary():
+    import paper_report
+    ev = [{"kind": "tick", "t": 1, "equity": 100.0}, {"kind": "enter", "t": 2},
+          {"kind": "exit", "t": 3, "symbol": "BTC/USDT", "why": "TP", "price": 1.0, "ret": 0.02, "equity": 102.0},
+          {"kind": "exit", "t": 4, "symbol": "ETH/USDT", "why": "SL", "price": 1.0, "ret": -0.01, "equity": 101.0}]
+    d = paper_report.summary_dict(ev)
+    assert d["trades"] == 2 and d["entries"] == 1 and abs(d["win"] - 0.5) < 1e-9 and len(d["last_exits"]) == 2
+    assert paper_report.summary_dict([])["trades"] == 0
