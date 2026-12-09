@@ -118,3 +118,19 @@ def test_selfpause_virtual_trades_do_not_touch_equity(tmp_path, monkeypatch):
     assert s["equity"] == 100.0 and "BTC/USDT" not in s["positions"] and s["recent"][-1] > 0
     s["recent"] = [0.01, 0.01, -0.001]
     assert not bot.is_paused(cfg, s)
+
+
+def test_numba_kernel_matches_python_reference():
+    import backtest
+    import fastsim
+    if fastsim.kernel is None:
+        return
+    for seed, drift, lev in ((1, 0.0, 1.0), (2, 0.001, 2.0), (3, -0.001, 3.0)):
+        df = synth(2500, seed=seed, drift=drift)
+        p = pd.Series(np.random.default_rng(seed).uniform(0, 1, len(df)), index=df.index)
+        cfg = Config(threshold=0.7, leverage=lev, market="futures", fee=0.0004)
+        backtest.FAST = False
+        c1, t1 = backtest.simulate(df, p, cfg)
+        backtest.FAST = True
+        c2, t2 = backtest.simulate(df, p, cfg)
+        assert len(t1) == len(t2) and np.allclose(t1, t2) and np.allclose(c1.values, c2.values)
