@@ -65,3 +65,29 @@ def predict_pooled(mdl, df, btc):
     if ok.any():
         out[ok] = mdl.predict_proba(X[ok].values)[:, 1]
     return out
+
+
+class Ensemble:
+    """Mean of predict_proba over several models (research: variance reduction). Same .predict_proba interface."""
+
+    def __init__(self, models):
+        self.models = models
+
+    def fit(self, X, y):
+        for m in self.models:
+            m.fit(X, y)
+        return self
+
+    def predict_proba(self, X):
+        return sum(m.predict_proba(X) for m in self.models) / len(self.models)
+
+
+def ensemble_model():
+    from sklearn.ensemble import HistGradientBoostingClassifier as H
+    from sklearn.linear_model import LogisticRegression
+    return Ensemble([
+        pooled_model(),
+        H(max_depth=2, learning_rate=0.05, max_iter=200, l2_regularization=5.0, min_samples_leaf=300, random_state=1),
+        H(max_depth=4, learning_rate=0.03, max_iter=150, l2_regularization=10.0, min_samples_leaf=400, random_state=2),
+        make_pipeline(StandardScaler(), LogisticRegression(C=0.05, max_iter=300)),
+    ])

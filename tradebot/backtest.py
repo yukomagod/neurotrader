@@ -9,38 +9,53 @@ from config import Config
 from model import fit, predict_proba
 
 
-def simulate(df, proba, cfg):
-    """Long-only spot. Enter at next open when proba>=threshold, exit on SL/TP/timeout.
-    SL is checked before TP inside a bar (pessimistic). Returns (equity series, trades)."""
+def simulate(df, proba, cfg, proba_short=None, thr_short=None):
+    """Enter at next open when proba>=threshold, exit on SL/TP/timeout. SL is checked before TP inside a bar
+    (pessimistic). Long by default. If proba_short is given, a SHORT (SL above, TP below) is opened when
+    proba_short>=thr_short (default cfg.threshold) and it beats the long signal. One position per symbol.
+    Shorts are charged NO funding (conservative: they would normally receive it when funding is positive).
+    Returns (equity series, trades)."""
     cost = cfg.fee + cfg.slippage
     lev = max(1.0, cfg.leverage)
     sl_d = min(cfg.stop_loss, 1 / lev - 0.005) if lev > 1 else cfg.stop_loss  # never below liquidation
     funding = cfg.funding_8h if getattr(cfg, "market", "spot") == "futures" else 0.0
+    thr_s = cfg.threshold if thr_short is None else thr_short
     eq, peak, day_start, cur_day = 1.0, 1.0, 1.0, None
     halted = False
-    pos = None  # (entry_price, entry_i)
+    pos = None  # (entry_price, entry_i, side) side=+1 long / -1 short
     curve, trades = [], []
     idx = df.index
     o, h, l, c = (df[k].values for k in ("open", "high", "low", "close"))
     p = proba.values
+    ps = proba_short.values if proba_short is not None else None
     for i in range(len(df)):
         day = idx[i] // 86_400_000
         if day != cur_day:
             cur_day, day_start = day, eq
         if pos is not None:
-            ep, ei = pos
-            sl, tp = ep * (1 - sl_d), ep * (1 + cfg.take_profit)
+            ep, ei, side = pos
             exit_p = None
             if i > ei:
-                if l[i] <= sl:
-                    exit_p = sl
-                elif h[i] >= tp:
-                    exit_p = tp
-                elif i - ei >= cfg.horizon:
+                if side > 0:
+                    sl, tp = ep * (1 - sl_d), ep * (1 + cfg.take_profit)
+                    if l[i] <= sl:
+                        exit_p = sl
+                    elif h[i] >= tp:
+                        exit_p = tp
+                else:
+                    sl, tp = ep * (1 + sl_d), ep * (1 - cfg.take_profit)
+                    if h[i] >= sl:
+                        exit_p = sl
+                    elif l[i] <= tp:
+                        exit_p = tp
+                if exit_p is None and i - ei >= cfg.horizon:
                     exit_p = c[i]
             if exit_p is not None:
-                r = (exit_p * (1 - cost)) / (ep * (1 + cost)) - 1
-                r -= funding * (i - ei) * cfg.bar_hours / 8
+                if side > 0:
+                    r = (exit_p * (1 - cost)) / (ep * (1 + cost)) - 1
+                    r -= funding * (i - ei) * cfg.bar_hours / 8
+                else:
+                    r = (ep * (1 - cost)) / (exit_p * (1 + cost)) - 1
                 r = max(r, -1.0 / lev)  # isolated margin: loss capped at the margin
                 eq *= 1 + cfg.position_frac * lev * r
                 trades.append(r)
@@ -49,9 +64,15 @@ def simulate(df, proba, cfg):
         if eq < peak * (1 - cfg.max_drawdown):
             halted = True
         curve.append(eq)
-        if (pos is None and not halted and i + 1 < len(df) and p[i] >= cfg.threshold
-                and eq > day_start * (1 - cfg.daily_loss_limit)):
-            pos = (o[i + 1], i + 1)
+        if pos is None and not halted and i + 1 < len(df) and eq > day_start * (1 - cfg.daily_loss_limit):
+            go_l = p[i] >= cfg.threshold
+            go_s = ps is not None and ps[i] >= thr_s
+            if go_l and go_s:
+                go_l, go_s = (p[i] - cfg.threshold) >= (ps[i] - thr_s), (p[i] - cfg.threshold) < (ps[i] - thr_s)
+            if go_l:
+                pos = (o[i + 1], i + 1, 1)
+            elif go_s:
+                pos = (o[i + 1], i + 1, -1)
     return pd.Series(curve, index=idx), np.array(trades)
 
 
@@ -93,19 +114,23 @@ def run(df, cfg):
     return res
 
 
-def pooled_main():
-    """Production check: pooled walk-forward over all cfg.symbols (live data), same code as research."""
+def pooled_main(use_cache=False):
+    """Production check: pooled walk-forward over all cfg.symbols, same code as research.
+    Data: live exchange (ccxt) by default; use_cache=True reads data_cache/ (see fetch_vision.py)."""
     import research as R
-    from data import fetch_ohlcv
     cfg = Config()
     R.SYMS = list(cfg.symbols)
-    dfs = {s: fetch_ohlcv(cfg, bars=20000, symbol=s) for s in R.SYMS}
-    idx = None
-    for d in dfs.values():
-        idx = d.index if idx is None else idx.intersection(d.index)
-    dfs = {s: d.loc[idx] for s, d in dfs.items()}
+    if use_cache:
+        dfs = R.load("1h")
+    else:
+        from data import fetch_ohlcv
+        dfs = {s: fetch_ohlcv(cfg, bars=20000, symbol=s) for s in R.SYMS}
+        idx = None
+        for d in dfs.values():
+            idx = d.index if idx is None else idx.intersection(d.index)
+        dfs = {s: d.loc[idx] for s, d in dfs.items()}
     F = R.feats(dfs)
-    n, tw = len(idx), cfg.pooled_window
+    n, tw = len(dfs["BTC/USDT"]), cfg.pooled_window
     P = R.walk_pooled(dfs, F, cfg.horizon, cfg.label_margin, tw, 500)
     per, ok = {}, []
     for s in R.SYMS:
@@ -147,4 +172,4 @@ def pooled_main():
 
 if __name__ == "__main__":
     import sysutil  # noqa: F401
-    sys.exit(0 if pooled_main() else 1)
+    sys.exit(0 if pooled_main(use_cache="--cache" in sys.argv) else 1)
