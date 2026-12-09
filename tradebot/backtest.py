@@ -22,7 +22,7 @@ def simulate(df, proba, cfg, proba_short=None, thr_short=None):
     lev = max(1.0, cfg.leverage)
     sl_d = min(cfg.stop_loss, 1 / lev - 0.005) if lev > 1 else cfg.stop_loss  # never below liquidation
     funding = cfg.funding_8h if getattr(cfg, "market", "spot") == "futures" else 0.0
-    if (proba_short is None and not getattr(cfg, "selfpause_k", 0) and not getattr(cfg, "size_mode", "")
+    if (proba_short is None and not getattr(cfg, "selfpause_k", 0) and not getattr(cfg, "size_mode", "") and not getattr(cfg, "trail", 0.0)
             and fastsim.kernel is not None and FAST):
         curve, tr = fastsim.kernel(df["open"].values.astype(float), df["high"].values.astype(float),
                                    df["low"].values.astype(float), df["close"].values.astype(float),
@@ -35,6 +35,8 @@ def simulate(df, proba, cfg, proba_short=None, thr_short=None):
     halted = False
     K = getattr(cfg, "selfpause_k", 0)
     recent = []      # last K trade returns, real AND virtual (paused trades are simulated but do not touch equity)
+    trail = getattr(cfg, "trail", 0.0)
+    ext = 0.0        # best price since entry (highest high for longs / lowest low for shorts), updated AFTER the bar's checks
     pos = None  # (entry_price, entry_i, side, virtual) side=+1 long / -1 short
     curve, trades = [], []
     idx = df.index
@@ -57,18 +59,24 @@ def simulate(df, proba, cfg, proba_short=None, thr_short=None):
             if i > ei:
                 if side > 0:
                     sl, tp = ep * (1 - sl_d), ep * (1 + cfg.take_profit)
+                    if trail:
+                        sl = max(sl, ext * (1 - trail))
                     if l[i] <= sl:
-                        exit_p = sl
+                        exit_p = min(sl, o[i]) if trail else sl
                     elif h[i] >= tp:
                         exit_p = tp
                 else:
                     sl, tp = ep * (1 + sl_d), ep * (1 - cfg.take_profit)
+                    if trail:
+                        sl = min(sl, ext * (1 + trail))
                     if h[i] >= sl:
-                        exit_p = sl
+                        exit_p = max(sl, o[i]) if trail else sl
                     elif l[i] <= tp:
                         exit_p = tp
                 if exit_p is None and i - ei >= cfg.horizon:
                     exit_p = c[i]
+                if exit_p is None and trail:
+                    ext = max(ext, h[i]) if side > 0 else min(ext, l[i])
             if exit_p is not None:
                 if side > 0:
                     r = (exit_p * (1 - cost)) / (ep * (1 + cost)) - 1
@@ -101,8 +109,10 @@ def simulate(df, proba, cfg, proba_short=None, thr_short=None):
             paused = bool(K and len(recent) >= K and np.mean(recent) < 0)
             if go_l:
                 pos = (o[i + 1], i + 1, 1, paused, fr)
+                ext = o[i + 1]
             elif go_s:
                 pos = (o[i + 1], i + 1, -1, paused, fr)
+                ext = o[i + 1]
     return pd.Series(curve, index=idx), np.array(trades)
 
 
