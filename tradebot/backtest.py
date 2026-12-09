@@ -1,0 +1,150 @@
+import json
+import sys
+from dataclasses import replace
+
+import numpy as np
+import pandas as pd
+
+from config import Config
+from model import fit, predict_proba
+
+
+def simulate(df, proba, cfg):
+    """Long-only spot. Enter at next open when proba>=threshold, exit on SL/TP/timeout.
+    SL is checked before TP inside a bar (pessimistic). Returns (equity series, trades)."""
+    cost = cfg.fee + cfg.slippage
+    lev = max(1.0, cfg.leverage)
+    sl_d = min(cfg.stop_loss, 1 / lev - 0.005) if lev > 1 else cfg.stop_loss  # never below liquidation
+    funding = cfg.funding_8h if getattr(cfg, "market", "spot") == "futures" else 0.0
+    eq, peak, day_start, cur_day = 1.0, 1.0, 1.0, None
+    halted = False
+    pos = None  # (entry_price, entry_i)
+    curve, trades = [], []
+    idx = df.index
+    o, h, l, c = (df[k].values for k in ("open", "high", "low", "close"))
+    p = proba.values
+    for i in range(len(df)):
+        day = idx[i] // 86_400_000
+        if day != cur_day:
+            cur_day, day_start = day, eq
+        if pos is not None:
+            ep, ei = pos
+            sl, tp = ep * (1 - sl_d), ep * (1 + cfg.take_profit)
+            exit_p = None
+            if i > ei:
+                if l[i] <= sl:
+                    exit_p = sl
+                elif h[i] >= tp:
+                    exit_p = tp
+                elif i - ei >= cfg.horizon:
+                    exit_p = c[i]
+            if exit_p is not None:
+                r = (exit_p * (1 - cost)) / (ep * (1 + cost)) - 1
+                r -= funding * (i - ei) * cfg.bar_hours / 8
+                r = max(r, -1.0 / lev)  # isolated margin: loss capped at the margin
+                eq *= 1 + cfg.position_frac * lev * r
+                trades.append(r)
+                pos = None
+        peak = max(peak, eq)
+        if eq < peak * (1 - cfg.max_drawdown):
+            halted = True
+        curve.append(eq)
+        if (pos is None and not halted and i + 1 < len(df) and p[i] >= cfg.threshold
+                and eq > day_start * (1 - cfg.daily_loss_limit)):
+            pos = (o[i + 1], i + 1)
+    return pd.Series(curve, index=idx), np.array(trades)
+
+
+def stats(curve, trades):
+    dd = (curve / curve.cummax() - 1).min()
+    return {
+        "return_pct": round((curve.iloc[-1] - 1) * 100, 2),
+        "max_drawdown_pct": round(dd * 100, 2),
+        "trades": int(len(trades)),
+        "win_rate_pct": round(float((trades > 0).mean() * 100), 1) if len(trades) else 0.0,
+        "avg_trade_pct": round(float(trades.mean() * 100), 3) if len(trades) else 0.0,
+    }
+
+
+def walk_forward(df, cfg):
+    """Retrain periodically on past data only; predict the next block out-of-sample."""
+    proba = pd.Series(0.0, index=df.index)
+    for s in range(cfg.train_window, len(df), cfg.retrain_every):
+        train = df.iloc[max(0, s - cfg.train_window): s]
+        mdl = fit(train, cfg)
+        if mdl is None:
+            continue
+        e = min(s + cfg.retrain_every, len(df))
+        ctx = df.iloc[max(0, s - 100): e]  # warm-up rows for rolling features
+        proba.iloc[s:e] = predict_proba(mdl, ctx).iloc[-(e - s):].values
+    return proba
+
+
+def run(df, cfg):
+    proba = walk_forward(df, cfg)
+    oos = slice(cfg.train_window, None)
+    curve, trades = simulate(df.iloc[oos], proba.iloc[oos], cfg)
+    bh = df["close"].iloc[-1] / df["close"].iloc[cfg.train_window] - 1
+    res = stats(curve, trades)
+    res["buy_hold_pct"] = round(bh * 100, 2)
+    res["passed"] = bool(res["return_pct"] > 0 and res["trades"] >= cfg.min_backtest_trades
+                         and res["max_drawdown_pct"] > -cfg.max_drawdown * 100
+                         and res["avg_trade_pct"] > 0)
+    return res
+
+
+def pooled_main():
+    """Production check: pooled walk-forward over all cfg.symbols (live data), same code as research."""
+    import research as R
+    from data import fetch_ohlcv
+    cfg = Config()
+    R.SYMS = list(cfg.symbols)
+    dfs = {s: fetch_ohlcv(cfg, bars=20000, symbol=s) for s in R.SYMS}
+    idx = None
+    for d in dfs.values():
+        idx = d.index if idx is None else idx.intersection(d.index)
+    dfs = {s: d.loc[idx] for s, d in dfs.items()}
+    F = R.feats(dfs)
+    n, tw = len(idx), cfg.pooled_window
+    P = R.walk_pooled(dfs, F, cfg.horizon, cfg.label_margin, tw, 500)
+    per, ok = {}, []
+    for s in R.SYMS:
+        curve, t = simulate(dfs[s].iloc[tw:], P[s].iloc[tw:], cfg)
+        per[s] = stats(curve, t)
+        if per[s]["return_pct"] > 0 and per[s]["avg_trade_pct"] > 0:
+            ok.append(s)
+    mid = tw + (n - tw) // 2
+    table, best = {}, None
+    for L in (1.0, 2.0, 3.0):
+        cL = replace(cfg, leverage=L, fee=cfg.futures_fee if cfg.market == "futures" else cfg.fee)
+        a_all, a1, a2 = R.evaluate(dfs, P, cL, tw, n), R.evaluate(dfs, P, cL, tw, mid), R.evaluate(dfs, P, cL, mid, n)
+        good = bool(a_all["ret"] > 0 and a_all["avg"] > 0 and a1["ret"] > 0 and a2["ret"] > 0
+                    and a_all["pos_syms"] >= len(R.SYMS) // 2 + 1 and a_all["n"] >= cfg.min_backtest_trades
+                    and a_all["dd"] > -cfg.max_drawdown * 50)  # drawdown within half the kill-switch limit
+        table[str(int(L))] = {"ret": round(a_all["ret"], 2), "dd": round(a_all["dd"], 2), "h1": round(a1["ret"], 2),
+                              "h2": round(a2["ret"], 2), "ok": good}
+        print("leverage", L, table[str(int(L))], flush=True)
+        if good:
+            best = (L, cL, a_all)
+    passed = best is not None
+    L, cL, agg = best if best else (1.0, replace(cfg, leverage=1.0), R.evaluate(dfs, P, cfg, tw, n))
+    per, ok = {}, []
+    for s_ in R.SYMS:
+        curve, t = simulate(dfs[s_].iloc[tw:], P[s_].iloc[tw:], cL)
+        per[s_] = stats(curve, t)
+        if per[s_]["return_pct"] > 0 and per[s_]["avg_trade_pct"] > 0:
+            ok.append(s_)
+    result = {"symbols": per, "passed_symbols": ok if passed else [], "passed": passed, "timeframe": cfg.timeframe,
+              "market": cfg.market, "leverage": L, "by_leverage": table,
+              "return_pct": round(agg["ret"], 2), "max_drawdown_pct": round(agg["dd"], 2), "trades": agg["n"],
+              "win_rate_pct": round(agg["win"], 1), "avg_trade_pct": round(agg["avg"], 3),
+              "buy_hold_pct": round(float(np.mean([d["close"].iloc[-1] / d["close"].iloc[tw] - 1 for d in dfs.values()])) * 100, 2)}
+    with open("backtest_result.json", "w") as f:
+        json.dump(result, f)
+    print(json.dumps({k: v for k, v in result.items() if k != "symbols"}, indent=1))
+    return passed
+
+
+if __name__ == "__main__":
+    import sysutil  # noqa: F401
+    sys.exit(0 if pooled_main() else 1)

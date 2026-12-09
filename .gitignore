@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+tradebot/keys.json
+tradebot/live_confirmed.flag
+tradebot/bot_state.json
+tradebot/events.jsonl
+tradebot/data_cache/
+tradebot/build/
+tradebot/dist/
+tradebot/*.spec
+tradebot/*.log
+tradebot/backtest_result.json
+tradebot/research_results.json
+tradebot/validate_results.json
+.env*

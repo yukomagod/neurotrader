@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NeuroTrader</title>
+<style>
+:root{--bg:#07090f;--card:#0f1420;--card2:#141b2b;--line:#1f2940;--tx:#e6ebf5;--mut:#7b88a6;--g:#19e68c;--r:#ff4d6d;--b:#5b8cff;--y:#ffc857}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1200px 600px at 80% -10%,#14234a55,transparent),var(--bg);color:var(--tx);font:14px/1.45 Inter,Segoe UI,system-ui,sans-serif}
+header{display:flex;align-items:center;justify-content:space-between;padding:18px 28px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#07090fd9;backdrop-filter:blur(10px);z-index:5}
+.logo{font-weight:800;font-size:20px;letter-spacing:.5px}.logo b{color:var(--g)}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:99px;background:var(--card2);border:1px solid var(--line);font-weight:600;font-size:12px;letter-spacing:.8px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--mut)}
+.run .dot{background:var(--g);box-shadow:0 0 12px var(--g);animation:p 1.6s infinite}.halt .dot{background:var(--r);box-shadow:0 0 12px var(--r)}
+@keyframes p{50%{opacity:.35}}
+main{max-width:1280px;margin:0 auto;padding:24px 28px 60px;display:grid;gap:18px}
+.grid{display:grid;gap:18px}.g4{grid-template-columns:repeat(4,1fr)}.g2{grid-template-columns:2fr 1fr}
+@media(max-width:900px){.g4{grid-template-columns:1fr 1fr}.g2{grid-template-columns:1fr}}
+.card{background:linear-gradient(180deg,var(--card),#0b101b);border:1px solid var(--line);border-radius:16px;padding:18px 20px}
+.lbl{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:1.2px}
+.val{font-size:30px;font-weight:700;margin-top:6px;font-variant-numeric:tabular-nums}
+.sub{color:var(--mut);font-size:12px;margin-top:2px}
+.pos{color:var(--g)}.neg{color:var(--r)}
+h3{margin:0 0 12px;font-size:13px;letter-spacing:1px;text-transform:uppercase;color:var(--mut);font-weight:600}
+canvas{width:100%;height:300px;display:block}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{color:var(--mut);font-weight:500;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:1px;padding:6px 8px}
+td{padding:9px 8px;border-top:1px solid var(--line)}
+.tag{padding:2px 9px;border-radius:6px;font-size:11px;font-weight:700}
+.tag.TP{background:#19e68c22;color:var(--g)}.tag.SL{background:#ff4d6d22;color:var(--r)}.tag.timeout{background:#ffc85722;color:var(--y)}
+.kv{display:flex;justify-content:space-between;padding:7px 0;border-top:1px solid var(--line)}.kv:first-of-type{border:0}.kv span:first-child{color:var(--mut)}
+.bar{height:8px;border-radius:9px;background:var(--card2);overflow:hidden;margin-top:10px}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--g),var(--b));width:0;transition:width .6s}
+button{background:#ff4d6d1a;color:var(--r);border:1px solid #ff4d6d66;padding:9px 18px;border-radius:10px;font-weight:700;cursor:pointer;letter-spacing:.5px}
+button:hover{background:#ff4d6d33}
+.warn{border:1px solid #ffc85755;background:#ffc8571a;color:var(--y);padding:12px 16px;border-radius:12px;font-size:13px}
+.empty{color:var(--mut);padding:30px;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">Neuro<b>Trader</b></div>
+  <div style="display:flex;gap:12px;align-items:center">
+    <span class="pill" id="status"><span class="dot"></span><span id="stxt">…</span></span>
+    <button id="bstart" style="color:var(--g);border-color:#19e68c66;background:#19e68c1a" onclick="bot('start')">▶ СТАРТ</button>
+    <button id="bstop" style="color:var(--y);border-color:#ffc85766;background:#ffc8571a;display:none" onclick="bot('stop')">⏸ ПАУЗА</button>
+    <button onclick="halt()">⛔ СТОП (kill switch)</button>
+  </div>
+</header>
+<main>
+  <div class="warn">Это не гарантия прибыли. Бот ограничивает риск (стоп-лосс, дневной лимит, kill switch по просадке), но убытки возможны. Сначала paper/testnet.</div>
+  <div class="grid g4">
+    <div class="card"><div class="lbl">Баланс</div><div class="val" id="eq">—</div><div class="sub" id="eqs"></div></div>
+    <div class="card"><div class="lbl">Сегодня</div><div class="val" id="day">—</div><div class="sub">лимит дня −<span id="dl"></span>%</div></div>
+    <div class="card"><div class="lbl">Просадка от пика</div><div class="val" id="dd">—</div>
+      <div class="bar"><i id="ddbar"></i></div><div class="sub">kill switch на −<span id="mdd"></span>%</div></div>
+    <div class="card"><div class="lbl">Win rate / сделки</div><div class="val" id="wr">—</div><div class="sub" id="nt"></div></div>
+  </div>
+  <div class="grid g2">
+    <div class="card"><h3>Кривая капитала</h3><canvas id="ch"></canvas></div>
+    <div class="grid" style="align-content:start">
+      <div class="card"><h3>Открытые позиции</h3><div id="pos" class="empty">нет открытой позиции</div></div>
+      <div class="card"><h3>Бэктест (walk-forward)</h3><div id="bt" class="empty">запусти python backtest.py</div></div>
+    </div>
+  </div>
+  <div class="card"><h3>Цель</h3><div class="val" id="goal">—</div><div class="bar"><i id="gbar"></i></div><div class="sub" id="gsub"></div></div>
+  <div class="card"><h3>Подключение биржи</h3>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <select id="mode" style="background:var(--card2);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:8px"><option value="paper">paper (без денег)</option><option value="testnet">testnet (фейк-деньги, testnet-ключи)</option><option value="live">live (РЕАЛЬНЫЕ деньги)</option></select>
+      <input id="ak" placeholder="API key" style="flex:1;min-width:160px;background:var(--card2);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:8px">
+      <input id="as" type="password" placeholder="API secret" style="flex:1;min-width:160px;background:var(--card2);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:8px">
+      <button style="color:var(--b);border-color:#5b8cff66;background:#5b8cff1a" onclick="saveKeys()">Сохранить ключи</button></div>
+    <div class="sub" style="margin-top:8px" id="keys"></div></div>
+  <div class="grid g2">
+    <div class="card"><h3>Последние сделки</h3><div id="tr" class="empty">пока пусто</div></div>
+    <div class="card"><h3>Параметры риска</h3><div id="cfg"></div></div>
+  </div>
+</main>
+<script>
+const $=id=>document.getElementById(id), f2=x=>x.toLocaleString('ru',{minimumFractionDigits:2,maximumFractionDigits:2});
+const cls=x=>x>=0?'pos':'neg', sg=x=>(x>=0?'+':'')+f2(x);
+async function bot(a){const mode=$('mode').value;let confirm='';
+  if(a==='start'&&mode==='live'){confirm=prompt('РЕАЛЬНЫЕ ДЕНЬГИ. Введи LIVE для подтверждения:')||'';if(confirm!=='LIVE')return}
+  const r=await (await fetch('/api/bot/'+a,{method:'POST',body:JSON.stringify({mode,confirm})})).json();if(r.ok===false)alert(r.error);load();}
+async function saveKeys(){await fetch('/api/keys',{method:'POST',body:JSON.stringify({apiKey:$('ak').value,secret:$('as').value})});$('ak').value='';$('as').value='';alert('Ключи сохранены локально (keys.json рядом с программой)');load();}
+async function halt(){ if(confirm('Остановить торговлю? Новые входы будут запрещены.')){await fetch('/api/halt',{method:'POST'});load();} }
+function draw(pts){
+  const c=$('ch'),dpr=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;c.width=w*dpr;c.height=h*dpr;
+  const x=c.getContext('2d');x.scale(dpr,dpr);x.clearRect(0,0,w,h);
+  if(pts.length<2){x.fillStyle='#7b88a6';x.font='13px sans-serif';x.fillText('ждём данные от бота…',w/2-70,h/2);return}
+  const ys=pts.map(p=>p[1]),mn=Math.min(...ys),mx=Math.max(...ys),pad=(mx-mn||1)*.15,lo=mn-pad,hi=mx+pad;
+  const X=i=>40+i*(w-50)/(pts.length-1),Y=v=>h-24-(v-lo)/(hi-lo)*(h-40);
+  x.strokeStyle='#1f2940';x.fillStyle='#7b88a6';x.font='11px sans-serif';
+  for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4,y=Y(v);x.beginPath();x.moveTo(40,y);x.lineTo(w-10,y);x.stroke();x.fillText(v.toFixed(0),2,y+3)}
+  const up=ys[ys.length-1]>=ys[0],col=up?'#19e68c':'#ff4d6d';
+  const g=x.createLinearGradient(0,0,0,h);g.addColorStop(0,col+'55');g.addColorStop(1,col+'00');
+  x.beginPath();pts.forEach((p,i)=>i?x.lineTo(X(i),Y(p[1])):x.moveTo(X(i),Y(p[1])));
+  x.strokeStyle=col;x.lineWidth=2.2;x.stroke();x.lineTo(X(pts.length-1),h-24);x.lineTo(X(0),h-24);x.fillStyle=g;x.fill();
+}
+async function load(){
+  let d;try{d=await (await fetch('/api/data')).json()}catch(e){return}
+  const s=d.state,c=d.config,ev=d.events;
+  $('dl').textContent=c.daily_loss_limit*100;$('mdd').textContent=c.max_drawdown*100;
+  const halted=s&&s.halted;$('status').className='pill '+(!s?'':halted?'halt':'run');
+  const bs=d.bot;if(bs){$('bstart').style.display=bs.running?'none':'';$('bstop').style.display=bs.running?'':'none';}
+  $('stxt').textContent=!s?(d.bot&&d.bot.error?'ОШИБКА: '+d.bot.error:'БОТ НЕ ЗАПУЩЕН'):halted?'ОСТАНОВЛЕН':'ТОРГУЕТ';
+  $('keys').textContent=d.has_keys?'Ключи сохранены.':'Ключи не заданы. Только Spot trading, БЕЗ вывода средств, привязка к IP.';
+  if(s){const g=s.equity/c.goal_equity*100;$('goal').textContent=f2(s.equity)+' $ из '+f2(c.goal_equity)+' $ (старт '+f2(c.start_equity)+' $)';$('gbar').style.width=Math.max(1,Math.min(100,g))+'%';$('gsub').textContent='Нужен рост ×'+(c.goal_equity/c.start_equity)+'. Бэктест даёт около +1% на пару за ~19 мес., гарантий нет.'}
+  const ex=ev.filter(e=>e.kind==='exit'),ticks=ev.filter(e=>e.kind==='tick');
+  if(s){
+    const start=c.start_equity,pnl=s.equity-start;
+    $('eq').textContent=f2(s.equity)+' $';$('eqs').innerHTML=`<span class="${cls(pnl)}">${sg(pnl)} $ (${sg(pnl/start*100)}%)</span>`;
+    const dp=(s.equity/s.day_start-1)*100;$('day').innerHTML=`<span class="${cls(dp)}">${sg(dp)}%</span>`;
+    const dd=(s.equity/s.peak-1)*100;$('dd').innerHTML=`<span class="${dd<-1?'neg':''}">${f2(dd)}%</span>`;
+    $('ddbar').style.width=Math.min(100,-dd/(c.max_drawdown*100)*100)+'%';
+    const ps=Object.entries(s.positions||{});
+    if(ps.length){$('pos').className='';$('pos').innerHTML='<table><tr><th>Пара</th><th>Вход</th><th>Стоп</th><th>Тейк</th></tr>'+ps.map(([k,p])=>`<tr><td><b>${k}</b></td><td>${f2(p.entry)}</td><td class="neg">${f2(p.entry*(1-c.stop_loss))}</td><td class="pos">${f2(p.entry*(1+c.take_profit))}</td></tr>`).join('')+'</table>'}
+    else{$('pos').className='empty';$('pos').textContent='нет открытых позиций'}
+  }
+  const w=ex.filter(e=>e.ret>0).length;$('wr').textContent=ex.length?Math.round(w/ex.length*100)+'%':'—';$('nt').textContent=ex.length+' сделок';
+  draw(ev.filter(e=>e.equity!==undefined&&e.kind==='tick').map(e=>[e.t,e.equity]));
+  if(ex.length){$('tr').className='';$('tr').innerHTML='<table><tr><th>Время</th><th>Пара</th><th>Выход</th><th>Цена</th><th>Результат</th></tr>'+ex.slice(-12).reverse().map(e=>`<tr><td>${new Date(e.t).toLocaleString('ru')}</td><td>${e.symbol||''}</td><td><span class="tag ${e.why}">${e.why}</span></td><td>${f2(e.price)}</td><td class="${cls(e.ret)}">${sg(e.ret*100)}%</td></tr>`).join('')+'</table>'}
+  const b=d.backtest;
+  if(b){$('bt').className='';$('bt').innerHTML=`<div class="kv"><span>Прошли отбор</span><span>${(b.passed_symbols||[]).join(', ')||'—'}</span></div><div class="kv"><span>Статус</span><span class="${b.passed?'pos':'neg'}">${b.passed?'ПРОЙДЕН (live разрешён)':'НЕ ПРОЙДЕН (live закрыт)'}</span></div><div class="kv"><span>Доходность</span><span class="${cls(b.return_pct)}">${sg(b.return_pct)}%</span></div><div class="kv"><span>Buy&amp;Hold</span><span>${sg(b.buy_hold_pct)}%</span></div><div class="kv"><span>Макс. просадка</span><span>${b.max_drawdown_pct}%</span></div><div class="kv"><span>Сделок / winrate</span><span>${b.trades} / ${b.win_rate_pct}%</span></div>`}
+  $('cfg').innerHTML=[['Пар в торговле',c.symbols.length+' (макс. позиций '+c.max_positions+')'],['Таймфрейм',c.timeframe],['Порог уверенности',c.threshold],['Стоп-лосс',c.stop_loss*100+'%'],['Тейк-профит',c.take_profit*100+'%'],['Доля капитала на сделку',c.position_frac*100+'%'],['Комиссия+проскальз.',((c.fee+c.slippage)*100).toFixed(2)+'% / сторона']].map(r=>`<div class="kv"><span>${r[0]}</span><span>${r[1]}</span></div>`).join('');
+}
+load();setInterval(load,5000);addEventListener('resize',load);
+</script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+import pandas as pd
+from sklearn.neural_network import MLPClassifier
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+from features import make_features, make_labels
+
+
+def new_model():
+    return make_pipeline(
+        StandardScaler(),
+        MLPClassifier(hidden_layer_sizes=(32, 16), alpha=1e-2, early_stopping=True,
+                      max_iter=300, random_state=0),
+    )
+
+
+def fit(df, cfg):
+    """Train on df; rows whose label needs the future are dropped (label=-1)."""
+    X = make_features(df)
+    y = make_labels(df, cfg.horizon, cfg.label_margin)
+    m = X.notna().all(axis=1) & (y >= 0)
+    X, y = X[m], y[m]
+    if y.nunique() < 2 or len(y) < 200:
+        return None
+    mdl = new_model()
+    mdl.fit(X.values, y.values)
+    return mdl
+
+
+def predict_proba(mdl, df):
+    X = make_features(df)
+    out = pd.Series(0.0, index=X.index)
+    ok = X.notna().all(axis=1)
+    if ok.any():
+        out[ok] = mdl.predict_proba(X[ok].values)[:, 1]
+    return out
+
+
+def pooled_model():
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    return HistGradientBoostingClassifier(max_depth=3, learning_rate=0.05, max_iter=150,
+                                          l2_regularization=5.0, min_samples_leaf=200, random_state=0)
+
+
+def fit_pooled(dfs, cfg):
+    """One model for all symbols. dfs: {symbol: ohlcv df on a common index}, must include BTC/USDT."""
+    from features import make_features_ext
+    Xs, ys = [], []
+    for s, d in dfs.items():
+        X = make_features_ext(d, dfs["BTC/USDT"])
+        y = make_labels(d, cfg.horizon, cfg.label_margin)
+        m = X.notna().all(axis=1) & (y >= 0)
+        Xs.append(X[m]); ys.append(y[m])
+    X, y = pd.concat(Xs), pd.concat(ys)
+    if y.nunique() < 2 or len(y) < 500:
+        return None
+    return pooled_model().fit(X.values, y.values)
+
+
+def predict_pooled(mdl, df, btc):
+    from features import make_features_ext
+    X = make_features_ext(df, btc)
+    out = pd.Series(0.0, index=X.index)
+    ok = X.notna().all(axis=1)
+    if ok.any():
+        out[ok] = mdl.predict_proba(X[ok].values)[:, 1]
+    return out
