@@ -61,6 +61,26 @@ def runtime_cfg():
     return cfg
 
 
+def data_exchange():
+    """Public spot candles. NT_DATA_HOST=data-api.binance.vision switches to Binance's public market-data mirror
+    (api.binance.com is geo-blocked in some regions, e.g. cloud servers: HTTP 451)."""
+    opts = {"enableRateLimit": True}
+    host = os.getenv("NT_DATA_HOST")
+    px = os.getenv("HTTPS_PROXY") or os.getenv("https_proxy")
+    if host:
+        opts["options"] = {"fetchCurrencies": False, "defaultType": "spot", "fetchMarkets": ["spot"]}
+        if px:
+            opts["httpsProxy"] = px
+            if os.path.exists("/root/.ccr/ca-bundle.crt"):
+                opts["verify"] = "/root/.ccr/ca-bundle.crt"
+    ex = ccxt.binance(opts)
+    if host:
+        for k, v in list(ex.urls["api"].items()):
+            if isinstance(v, str) and v.startswith("https://api.binance.com"):
+                ex.urls["api"][k] = v.replace("https://api.binance.com", "https://" + host, 1)
+    return ex
+
+
 def make_exchange(cfg, mode):
     """Trading exchange (None for paper). Market data always comes from public spot (see data_exchange)."""
     if mode == "paper":
@@ -257,7 +277,7 @@ def run_bot(mode="paper", use_all=False, stop=None):
         raise SystemExit("no symbols passed backtest; run backtest.py or use --all (paper/testnet only)")
     print("market:", cfg.market, "leverage:", cfg.leverage, "symbols:", syms, flush=True)
     ex = make_exchange(cfg, mode)
-    dex = ccxt.binance({"enableRateLimit": True})  # public market data, no keys
+    dex = data_exchange()  # public market data, no keys
     s = load_state()
     mdl, trained = None, 0
     while not (stop and stop.is_set()):
