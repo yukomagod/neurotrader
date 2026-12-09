@@ -134,3 +134,24 @@ def test_numba_kernel_matches_python_reference():
         backtest.FAST = True
         c2, t2 = backtest.simulate(df, p, cfg)
         assert len(t1) == len(t2) and np.allclose(t1, t2) and np.allclose(c1.values, c2.values)
+
+
+def test_signal_journal_and_entry_memory_survive_restart():
+    import bot
+    s = {}
+    assert bot.mark_bar(s, "logged", "BTC/USDT", 100)          # first time -> log
+    assert not bot.mark_bar(s, "logged", "BTC/USDT", 100)      # same bar again (e.g. after restart with saved state) -> skip
+    assert bot.mark_bar(s, "logged", "BTC/USDT", 200) and bot.mark_bar(s, "logged", "ETH/USDT", 100)
+    s2 = __import__("json").loads(__import__("json").dumps(s))  # state round-trips through bot_state.json
+    assert not bot.mark_bar(s2, "logged", "BTC/USDT", 200)
+
+
+def test_no_reentry_on_same_signal_bar(tmp_path, monkeypatch):
+    import bot
+    monkeypatch.setattr(bot, "LOG", str(tmp_path / "events.jsonl"))
+    cfg = Config(market="spot")
+    s = {"equity": 100.0, "peak": 100.0, "positions": {}, "recent": []}
+    bot.open_position(cfg, None, "paper", "BTC/USDT", 100.0, 0.9, 1000, s)
+    bot.close_position(cfg, None, "paper", "BTC/USDT", s["positions"]["BTC/USDT"], 98.0, "SL", s)
+    assert not (1000 > s["entered"]["BTC/USDT"])   # same bar: entry blocked
+    assert 2000 > s["entered"]["BTC/USDT"]         # newer bar: allowed
