@@ -1,0 +1,29 @@
+# Builds NeuroTrader.exe on a Windows runner and publishes it as a GitHub release asset (tag exe-latest).
+name: build-exe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["tradebot/app.py", "tradebot/dashboard.*", "tradebot/bot.py", "tradebot/config.py", "tradebot/requirements.txt", ".github/workflows/build-exe.yml"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: tradebot
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - run: python -m PyInstaller --noconfirm --onefile --name NeuroTrader --add-data "dashboard.html;." --hidden-import ccxt.binance --hidden-import sklearn.ensemble._hist_gradient_boosting --collect-data ccxt --exclude-module matplotlib --exclude-module torch --exclude-module tkinter app.py
+      - name: publish release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete exe-latest -y --cleanup-tag -R "${{ github.repository }}" || true
+          gh release create exe-latest dist/NeuroTrader.exe -R "${{ github.repository }}" --title "NeuroTrader.exe (latest build)" --notes "Windows build of the dashboard + bot controller. Built from ${{ github.sha }}. Demo/testnet use; live is gated."
