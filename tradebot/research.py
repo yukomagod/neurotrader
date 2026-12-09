@@ -4,6 +4,7 @@ usage: python research.py 1h 4h"""
 import sysutil  # noqa: F401  (limits threads / priority)
 import itertools
 import json
+import os
 import sys
 from dataclasses import replace
 
@@ -19,8 +20,11 @@ CFG = Config()
 SYMS = CFG.symbols
 
 
+DATA = os.environ.get("NT_DATA", "data_cache")   # set NT_DATA=data_cache/long for the long-history diagnostics
+
+
 def load(tf):
-    dfs = {s: pd.read_csv(f"data_cache/{s.replace('/', '_')}_{tf}.csv", index_col=0) for s in SYMS}
+    dfs = {s: pd.read_csv(f"{DATA}/{s.replace('/', '_')}_{tf}.csv", index_col=0) for s in SYMS}
     idx = None
     for d in dfs.values():
         idx = d.index if idx is None else idx.intersection(d.index)
@@ -36,22 +40,26 @@ def model():
                                           l2_regularization=5.0, min_samples_leaf=200, random_state=0)
 
 
-def walk_pooled(dfs, F, horizon, margin, tw, step):
+def walk_pooled(dfs, F, horizon, margin, tw, step, purge=True, half=None):
+    """purge=True drops the last horizon+1 training rows: their labels look into the block being predicted."""
+    half = CFG.recency_half if half is None else half
     n = len(next(iter(dfs.values())))
     Y = {s: make_labels(d, horizon, margin) for s, d in dfs.items()}
     P = {s: pd.Series(0.0, index=d.index) for s, d in dfs.items()}
     for s0 in range(tw, n, step):
-        Xs, ys = [], []
+        Xs, ys, ws = [], [], []
         for s in SYMS:
-            X = F[s].iloc[s0 - tw:s0]
-            y = Y[s].iloc[s0 - tw:s0]
+            hi = s0 - (horizon + 1 if purge else 0)
+            X = F[s].iloc[s0 - tw:hi]
+            y = Y[s].iloc[s0 - tw:hi]
             m = X.notna().all(axis=1) & (y >= 0)
             Xs.append(X[m])
             ys.append(y[m])
-        X, y = pd.concat(Xs), pd.concat(ys)
+            ws.append(0.5 ** (np.arange(len(X))[::-1][m.values] / half) if half else np.ones(int(m.sum())))
+        X, y, w = pd.concat(Xs), pd.concat(ys), np.concatenate(ws)
         if y.nunique() < 2:
             continue
-        mdl = model().fit(X.values, y.values)
+        mdl = model().fit(X.values, y.values, sample_weight=w) if half else model().fit(X.values, y.values)
         e = min(s0 + step, n)
         for s in SYMS:
             Xt = F[s].iloc[s0:e]

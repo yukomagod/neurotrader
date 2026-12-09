@@ -43,18 +43,23 @@ def pooled_model():
 
 
 def fit_pooled(dfs, cfg):
-    """One model for all symbols. dfs: {symbol: ohlcv df on a common index}, must include BTC/USDT."""
+    """One model for all symbols. dfs: {symbol: ohlcv df on a common index}, must include BTC/USDT.
+    Newer samples weigh more (half-life cfg.recency_half bars): adapts faster to regime change."""
+    import numpy as np
     from features import make_features_ext
-    Xs, ys = [], []
+    Xs, ys, ws = [], [], []
+    half = getattr(cfg, "recency_half", 0)
     for s, d in dfs.items():
         X = make_features_ext(d, dfs["BTC/USDT"])
         y = make_labels(d, cfg.horizon, cfg.label_margin)
         m = X.notna().all(axis=1) & (y >= 0)
-        Xs.append(X[m]); ys.append(y[m])
-    X, y = pd.concat(Xs), pd.concat(ys)
+        age = np.arange(len(X))[::-1][m.values]
+        Xs.append(X[m]); ys.append(y[m]); ws.append(0.5 ** (age / half) if half else np.ones(len(age)))
+    X, y, w = pd.concat(Xs), pd.concat(ys), np.concatenate(ws)
     if y.nunique() < 2 or len(y) < 500:
         return None
-    return pooled_model().fit(X.values, y.values)
+    mdl = pooled_model()
+    return mdl.fit(X.values, y.values, sample_weight=w) if half else mdl.fit(X.values, y.values)
 
 
 def predict_pooled(mdl, df, btc):
@@ -65,3 +70,29 @@ def predict_pooled(mdl, df, btc):
     if ok.any():
         out[ok] = mdl.predict_proba(X[ok].values)[:, 1]
     return out
+
+
+class Ensemble:
+    """Mean of predict_proba over several models (research: variance reduction). Same .predict_proba interface."""
+
+    def __init__(self, models):
+        self.models = models
+
+    def fit(self, X, y):
+        for m in self.models:
+            m.fit(X, y)
+        return self
+
+    def predict_proba(self, X):
+        return sum(m.predict_proba(X) for m in self.models) / len(self.models)
+
+
+def ensemble_model():
+    from sklearn.ensemble import HistGradientBoostingClassifier as H
+    from sklearn.linear_model import LogisticRegression
+    return Ensemble([
+        pooled_model(),
+        H(max_depth=2, learning_rate=0.05, max_iter=200, l2_regularization=5.0, min_samples_leaf=300, random_state=1),
+        H(max_depth=4, learning_rate=0.03, max_iter=150, l2_regularization=10.0, min_samples_leaf=400, random_state=2),
+        make_pipeline(StandardScaler(), LogisticRegression(C=0.05, max_iter=300)),
+    ])

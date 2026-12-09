@@ -18,6 +18,7 @@ from model import fit_pooled, predict_pooled
 STATE = "bot_state.json"
 LOG = "events.jsonl"
 MAX_LEVERAGE = 3.0   # hard cap in code, whatever the backtest says
+_last_logged = {}    # symbol -> last bar ts written to the signal journal
 
 
 def log(kind, **kw):
@@ -104,7 +105,8 @@ def exchange_position_size(ex, cfg, sym):
 def close_position(cfg, ex, mode, sym, p, price, why, s):
     cost = cfg.fee + cfg.slippage
     lev = p.get("lev", 1.0)
-    if ex is not None and why not in ("SL-ex", "TP-ex"):
+    virt = p.get("virt", False)
+    if ex is not None and not virt and why not in ("SL-ex", "TP-ex"):
         try:
             ex.cancel_all_orders(tsym(cfg, sym))
         except Exception:
@@ -115,6 +117,13 @@ def close_position(cfg, ex, mode, sym, p, price, why, s):
     held_h = (time.time() * 1000 - p["ts"]) / 3_600_000
     r -= cfg.funding_8h * held_h / 8 if cfg.market == "futures" else 0.0
     r = max(r, -1.0 / lev)  # isolated margin: loss capped at the margin
+    k = cfg.selfpause_k
+    if k:  # self-monitor journal: real AND virtual trades
+        s["recent"] = (s.get("recent", []) + [r])[-k:]
+    if virt:
+        s["positions"].pop(sym, None)
+        log("vexit", symbol=sym, why=why, ret=r)
+        return
     s["equity"] *= 1 + cfg.position_frac * lev * r
     s["peak"] = max(s["peak"], s["equity"])
     s["positions"].pop(sym, None)
@@ -122,8 +131,16 @@ def close_position(cfg, ex, mode, sym, p, price, why, s):
     log("exit", symbol=sym, why=why.replace("-ex", ""), ret=r * lev, price=price, equity=s["equity"])
 
 
+def is_paused(cfg, s):
+    k, r = cfg.selfpause_k, s.get("recent", [])
+    return bool(k and len(r) >= k and sum(r) / len(r) < 0)
+
+
 def open_position(cfg, ex, mode, sym, price, pr, last_ts, s):
     lev = cfg.leverage
+    virt = is_paused(cfg, s)
+    if virt:
+        ex = None  # self-monitor pause: track the signal virtually, no orders
     margin = s["equity"] * cfg.position_frac
     qty = margin * lev / price
     sl = price * (1 - min(cfg.stop_loss, 1 / lev - 0.005 if lev > 1 else 9))
@@ -142,7 +159,7 @@ def open_position(cfg, ex, mode, sym, price, pr, last_ts, s):
             for typ, px in (("stop_market", sl), ("take_profit_market", tp)):
                 ex.create_order(f, typ, "sell", qty, None,
                                 {"stopPrice": float(ex.price_to_precision(f, px)), "reduceOnly": True})
-    s["positions"][sym] = {"entry": price, "qty": qty, "ts": int(last_ts), "lev": lev, "sl": sl, "tp": tp}
+    s["positions"][sym] = {"entry": price, "qty": qty, "ts": int(last_ts), "lev": lev, "sl": sl, "tp": tp, "virt": virt}
     print(f"ENTER {sym} x{lev:g} qty={qty:.6f} @ {price} p={pr:.3f}", flush=True)
     log("enter", symbol=sym, price=price, qty=qty, p=pr, lev=lev, equity=s["equity"])
 
@@ -154,7 +171,7 @@ def manage_symbol(cfg, dex, ex, mode, sym, mdl, btc, s, allow_entry):
     price = float(last["close"])
     p = s["positions"].get(sym)
     if p:
-        if ex is not None and cfg.market == "futures":
+        if ex is not None and cfg.market == "futures" and not p.get("virt"):
             size = exchange_position_size(ex, cfg, sym)
             if size == 0:  # closed by exchange-side SL/TP
                 try:
@@ -176,9 +193,14 @@ def manage_symbol(cfg, dex, ex, mode, sym, mdl, btc, s, allow_entry):
         if why:
             close_position(cfg, ex, mode, sym, p, price, why, s)
         return price
-    if not allow_entry or mdl is None:
+    if mdl is None:
         return price
     pr = float(predict_pooled(mdl, df, btc).iloc[-1])
+    if _last_logged.get(sym) != int(last.name):  # forward-test journal: one row per symbol per closed bar
+        _last_logged[sym] = int(last.name)
+        log("signal", symbol=sym, bar=int(last.name), p=pr, close=price, allowed=bool(allow_entry))
+    if not allow_entry:
+        return price
     if pr >= cfg.threshold:
         open_position(cfg, ex, mode, sym, price, pr, last.name, s)
     return price

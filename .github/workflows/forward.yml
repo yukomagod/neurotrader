@@ -1,0 +1,28 @@
+name: forward-test
+# Weekly honest forward check: train on archive data up to the last full month, replay the newest daily bars with the
+# production rule (tradebot/forward_replay.py). Read-only: no keys, no orders, nothing is committed.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/forward.yml", "tradebot/forward_replay.py"]
+jobs:
+  forward:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: tradebot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - run: python fetch_vision.py 20000
+      - name: forward replay
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          python forward_replay.py | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

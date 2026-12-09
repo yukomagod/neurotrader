@@ -59,3 +59,62 @@ def test_leverage_scales_pnl():
     c1, _ = simulate(df, p, Config(leverage=1.0, max_drawdown=0.9, daily_loss_limit=0.9))
     c3, _ = simulate(df, p, Config(leverage=3.0, max_drawdown=0.9, daily_loss_limit=0.9))
     assert abs(c3.iloc[-1] - 1) > abs(c1.iloc[-1] - 1)
+
+
+# ---- research additions: short side, outcome labels, funding alignment -------------------------------------------
+def test_short_profits_in_downtrend_and_loss_is_capped():
+    cfg = Config(leverage=2.0, market="futures", fee=0.0004, max_drawdown=0.9, daily_loss_limit=0.9)
+    df = synth(400, drift=-0.003)
+    z = pd.Series(0.0, index=df.index)
+    curve, trades = simulate(df, z, cfg, proba_short=pd.Series(1.0, index=df.index))
+    assert len(trades) and curve.iloc[-1] > 1.0
+    df2 = synth(300)
+    df2.iloc[20:, :4] = df2.iloc[20, 3] * 2.0      # +100% squeeze against a short
+    _, t2 = simulate(df2, pd.Series(0.0, index=df2.index), cfg, proba_short=pd.Series(1.0, index=df2.index))
+    assert len(t2) and t2.min() >= -1 / 2 - 1e-9   # never lose more than the margin
+
+
+def test_long_only_unchanged_by_short_arg_none():
+    df = synth(500, drift=0.001)
+    p = pd.Series(1.0, index=df.index)
+    c1, t1 = simulate(df, p, Config())
+    c2, t2 = simulate(df, p, Config(), proba_short=pd.Series(0.0, index=df.index))
+    assert np.allclose(c1.values, c2.values) and np.allclose(t1, t2)
+
+
+def test_rule_label_matches_simulator():
+    from features import make_labels_rule
+    cfg = Config()
+    df = synth(400, seed=3)
+    cost = cfg.fee + cfg.slippage
+    y = make_labels_rule(df, cfg.horizon, cfg.stop_loss, cfg.take_profit, cost, 1, 0.0)
+    # trade taken at bar i -> must agree with simulator result for that single trade
+    for i in (10, 50, 120, 200):
+        p = pd.Series(0.0, index=df.index)
+        p.iloc[i] = 1.0
+        _, tr = simulate(df, p, Config(max_drawdown=0.9, daily_loss_limit=0.9, funding_8h=0.0))
+        assert len(tr) == 1 and int(tr[0] > 0) == y.iloc[i]
+    assert (y.iloc[-cfg.horizon - 1:] == -1).all()
+
+
+def test_funding_features_use_only_past_settlements():
+    from features import funding_features
+    idx = pd.Index([1000, 2000, 3000, 4000])
+    fund = pd.Series([0.1, 0.2, 0.3], index=[1500, 2500, 3500])
+    f = funding_features(idx, fund)
+    assert np.isnan(f["fund"].iloc[0])                   # nothing settled before bar 1000
+    assert f["fund"].iloc[1] == 0.1 and f["fund"].iloc[2] == 0.2 and f["fund"].iloc[3] == 0.3
+
+
+def test_selfpause_virtual_trades_do_not_touch_equity(tmp_path, monkeypatch):
+    import bot
+    monkeypatch.setattr(bot, "LOG", str(tmp_path / "events.jsonl"))
+    cfg = Config(selfpause_k=3, market="spot")
+    s = {"equity": 100.0, "peak": 100.0, "positions": {}, "recent": [-0.01, -0.02, 0.005]}
+    assert bot.is_paused(cfg, s)
+    bot.open_position(cfg, None, "paper", "BTC/USDT", 100.0, 0.9, 0, s)
+    assert s["positions"]["BTC/USDT"]["virt"] is True
+    bot.close_position(cfg, None, "paper", "BTC/USDT", s["positions"]["BTC/USDT"], 105.0, "TP", s)
+    assert s["equity"] == 100.0 and "BTC/USDT" not in s["positions"] and s["recent"][-1] > 0
+    s["recent"] = [0.01, 0.01, -0.001]
+    assert not bot.is_paused(cfg, s)
