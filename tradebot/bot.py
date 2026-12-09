@@ -18,6 +18,7 @@ from model import fit_pooled, predict_pooled
 STATE = "bot_state.json"
 LOG = "events.jsonl"
 MAX_LEVERAGE = 3.0   # hard cap in code, whatever the backtest says
+_last_logged = {}    # symbol -> last bar ts written to the signal journal
 
 
 def log(kind, **kw):
@@ -176,9 +177,14 @@ def manage_symbol(cfg, dex, ex, mode, sym, mdl, btc, s, allow_entry):
         if why:
             close_position(cfg, ex, mode, sym, p, price, why, s)
         return price
-    if not allow_entry or mdl is None:
+    if mdl is None:
         return price
     pr = float(predict_pooled(mdl, df, btc).iloc[-1])
+    if _last_logged.get(sym) != int(last.name):  # forward-test journal: one row per symbol per closed bar
+        _last_logged[sym] = int(last.name)
+        log("signal", symbol=sym, bar=int(last.name), p=pr, close=price, allowed=bool(allow_entry))
+    if not allow_entry:
+        return price
     if pr >= cfg.threshold:
         open_position(cfg, ex, mode, sym, price, pr, last.name, s)
     return price
