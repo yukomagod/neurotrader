@@ -32,6 +32,24 @@ def trades_report(ev):
           f"equity {eq[-1]:.2f}  maxDD {((np.array(eq)/peak-1).min())*100:.2f}%")
 
 
+def summary_dict(ev):
+    """Machine-readable summary for the dashboard card (published by the cloud demo-bot)."""
+    ex = [e for e in ev if e["kind"] == "exit"]
+    tk = [e for e in ev if e.get("equity") is not None]
+    sig = [e for e in ev if e["kind"] == "signal"]
+    d = {"updated": int(__import__("time").time() * 1000), "trades": len(ex), "signals": len(sig),
+         "equity": tk[-1]["equity"] if tk else None, "last_tick": tk[-1]["t"] if tk else None,
+         "entries": sum(1 for e in ev if e["kind"] == "enter"),
+         "last_exits": [{k: e.get(k) for k in ("t", "symbol", "why", "price", "ret")} for e in ex[-10:]]}
+    if ex:
+        r = np.array([e["ret"] for e in ex])
+        eq = np.array([e["equity"] for e in ex])
+        sd = r.std(ddof=1) if len(r) > 1 else 0
+        d.update(avg_ret=float(r.mean()), win=float(np.mean(r > 0)), max_dd=float((eq / np.maximum.accumulate(eq) - 1).min()),
+                 t_stat=float(r.mean() / (sd / np.sqrt(len(r)))) if sd > 0 else 0.0)
+    return d
+
+
 def signals_report(ev, data):
     cfg = Config()
     cost = cfg.futures_fee + cfg.slippage
@@ -56,8 +74,12 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--data")
     ap.add_argument("--events", default="events.jsonl")
+    ap.add_argument("--json", action="store_true", help="print a JSON summary (for the dashboard) and exit")
     a = ap.parse_args()
     ev = load(a.events)
+    if a.json:
+        print(json.dumps(summary_dict(ev)))
+        raise SystemExit
     trades_report(ev)
     if a.data:
         signals_report(ev, a.data)

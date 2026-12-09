@@ -63,6 +63,7 @@ button:hover{background:#ff4d6d33}
       <div class="card"><h3>Бэктест (walk-forward)</h3><div id="bt" class="empty">запусти python backtest.py</div></div>
     </div>
   </div>
+  <div class="card"><h3>Облачный демо-бот (GitHub Actions, testnet)</h3><div id="cloud" class="empty">загрузка…</div></div>
   <div class="card"><h3>Цель</h3><div class="val" id="goal">—</div><div class="bar"><i id="gbar"></i></div><div class="sub" id="gsub"></div></div>
   <div class="card"><h3>Подключение биржи</h3>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
@@ -124,7 +125,14 @@ async function load(){
   if(b){$('bt').className='';$('bt').innerHTML=`<div class="kv"><span>Прошли отбор</span><span>${(b.passed_symbols||[]).join(', ')||'—'}</span></div><div class="kv"><span>Статус</span><span class="${b.passed?'pos':'neg'}">${b.passed?'ПРОЙДЕН (live разрешён)':'НЕ ПРОЙДЕН (live закрыт)'}</span></div><div class="kv"><span>Доходность</span><span class="${cls(b.return_pct)}">${sg(b.return_pct)}%</span></div><div class="kv"><span>Buy&amp;Hold</span><span>${sg(b.buy_hold_pct)}%</span></div><div class="kv"><span>Макс. просадка</span><span>${b.max_drawdown_pct}%</span></div><div class="kv"><span>Сделок / winrate</span><span>${b.trades} / ${b.win_rate_pct}%</span></div>`}
   $('cfg').innerHTML=[['Пар в торговле',c.symbols.length+' (макс. позиций '+c.max_positions+')'],['Таймфрейм',c.timeframe],['Порог уверенности',c.threshold],['Стоп-лосс',c.stop_loss*100+'%'],['Тейк-профит',c.take_profit*100+'%'],['Доля капитала на сделку',c.position_frac*100+'%'],['Комиссия+проскальз.',((c.fee+c.slippage)*100).toFixed(2)+'% / сторона']].map(r=>`<div class="kv"><span>${r[0]}</span><span>${r[1]}</span></div>`).join('');
 }
-load();setInterval(load,5000);addEventListener('resize',load);
+async function loadCloud(){
+  let r;try{r=await (await fetch('/api/cloud')).json()}catch(e){return}
+  if(r.error){$('cloud').className='empty';$('cloud').textContent='отчёта пока нет ('+r.error+')';return}
+  const age=Math.round((Date.now()-r.updated)/60000),pc=x=>x==null?'—':f2(x*100)+'%';
+  $('cloud').className='';
+  $('cloud').innerHTML=`<div class="kv"><span>Обновлён</span><span>${age<90?age+' мин назад':Math.round(age/60)+' ч назад'}</span></div><div class="kv"><span>Капитал</span><span>${r.equity==null?'—':f2(r.equity)+' $'}</span></div><div class="kv"><span>Входов / сделок / сигналов</span><span>${r.entries} / ${r.trades} / ${r.signals}</span></div><div class="kv"><span>Средняя сделка / winrate</span><span>${pc(r.avg_ret)} / ${pc(r.win)}</span></div><div class="kv"><span>t-статистика / макс. просадка</span><span>${r.t_stat==null?'—':f2(r.t_stat)} / ${pc(r.max_dd)}</span></div><div class="sub">Выводы только после ≥100 сделок и 2–3 месяцев; пока это проверка работы бота.</div>`;
+}
+load();loadCloud();setInterval(load,5000);setInterval(loadCloud,300000);addEventListener('resize',load);
 </script>
 </body>
 </html>
