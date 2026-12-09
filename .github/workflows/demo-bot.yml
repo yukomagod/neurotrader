@@ -28,6 +28,7 @@ jobs:
     steps:
       - name: check secrets
         id: chk
+        working-directory: .
         run: |
           if [ -z "$BINANCE_API_KEY" ] || [ -z "$BINANCE_API_SECRET" ]; then echo "ok=no" >> "$GITHUB_OUTPUT"; echo "::warning::secrets BINANCE_API_KEY / BINANCE_API_SECRET are not set - skipping"; else echo "ok=yes" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@v4
