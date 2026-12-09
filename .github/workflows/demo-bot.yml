@@ -1,0 +1,61 @@
+name: demo-bot
+# Runs the trading bot on the Binance FUTURES TESTNET (virtual money) in GitHub Actions, in a chain of ~6h runs.
+# Needs repository secrets BINANCE_API_KEY and BINANCE_API_SECRET (TESTNET keys from testnet.binancefuture.com). Without them the job is skipped.
+# State (bot_state.json, events.jsonl) is carried between runs via actions/cache. Never put real-money keys here: logs/artifacts of a public repo are public.
+on:
+  schedule:
+    - cron: "10 */6 * * *"
+  workflow_dispatch:
+concurrency:
+  group: demo-bot
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    env:
+      BINANCE_API_KEY: ${{ secrets.BINANCE_API_KEY }}
+      BINANCE_API_SECRET: ${{ secrets.BINANCE_API_SECRET }}
+      NT_DATA_HOST: data-api.binance.vision
+    defaults:
+      run:
+        working-directory: tradebot
+    steps:
+      - name: check secrets
+        id: chk
+        run: |
+          if [ -z "$BINANCE_API_KEY" ] || [ -z "$BINANCE_API_SECRET" ]; then echo "ok=no" >> "$GITHUB_OUTPUT"; echo "::warning::secrets BINANCE_API_KEY / BINANCE_API_SECRET are not set - skipping"; else echo "ok=yes" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.chk.outputs.ok == 'yes'
+      - uses: actions/setup-python@v5
+        if: steps.chk.outputs.ok == 'yes'
+        with:
+          python-version: "3.11"
+      - if: steps.chk.outputs.ok == 'yes'
+        run: pip install -r requirements.txt
+      - name: restore bot state
+        if: steps.chk.outputs.ok == 'yes'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            tradebot/bot_state.json
+            tradebot/events.jsonl
+          key: demo-state-${{ github.run_id }}
+          restore-keys: demo-state-
+      - name: run bot (about 5h45m)
+        if: steps.chk.outputs.ok == 'yes'
+        run: timeout 20700 python bot.py --mode testnet --all || [ $? -eq 124 ]
+      - name: save bot state
+        if: always() && steps.chk.outputs.ok == 'yes'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            tradebot/bot_state.json
+            tradebot/events.jsonl
+          key: demo-state-${{ github.run_id }}
+      - name: summary
+        if: always() && steps.chk.outputs.ok == 'yes'
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          python paper_report.py | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
