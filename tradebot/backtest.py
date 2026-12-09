@@ -22,7 +22,9 @@ def simulate(df, proba, cfg, proba_short=None, thr_short=None):
     thr_s = cfg.threshold if thr_short is None else thr_short
     eq, peak, day_start, cur_day = 1.0, 1.0, 1.0, None
     halted = False
-    pos = None  # (entry_price, entry_i, side) side=+1 long / -1 short
+    K = getattr(cfg, "selfpause_k", 0)
+    recent = []      # last K trade returns, real AND virtual (paused trades are simulated but do not touch equity)
+    pos = None  # (entry_price, entry_i, side, virtual) side=+1 long / -1 short
     curve, trades = [], []
     idx = df.index
     o, h, l, c = (df[k].values for k in ("open", "high", "low", "close"))
@@ -33,7 +35,7 @@ def simulate(df, proba, cfg, proba_short=None, thr_short=None):
         if day != cur_day:
             cur_day, day_start = day, eq
         if pos is not None:
-            ep, ei, side = pos
+            ep, ei, side, virt = pos
             exit_p = None
             if i > ei:
                 if side > 0:
@@ -57,8 +59,12 @@ def simulate(df, proba, cfg, proba_short=None, thr_short=None):
                 else:
                     r = (ep * (1 - cost)) / (exit_p * (1 + cost)) - 1
                 r = max(r, -1.0 / lev)  # isolated margin: loss capped at the margin
-                eq *= 1 + cfg.position_frac * lev * r
-                trades.append(r)
+                if K:
+                    recent.append(r)
+                    del recent[:-K]
+                if not virt:
+                    eq *= 1 + cfg.position_frac * lev * r
+                    trades.append(r)
                 pos = None
         peak = max(peak, eq)
         if eq < peak * (1 - cfg.max_drawdown):
@@ -69,10 +75,11 @@ def simulate(df, proba, cfg, proba_short=None, thr_short=None):
             go_s = ps is not None and ps[i] >= thr_s
             if go_l and go_s:
                 go_l, go_s = (p[i] - cfg.threshold) >= (ps[i] - thr_s), (p[i] - cfg.threshold) < (ps[i] - thr_s)
+            paused = bool(K and len(recent) >= K and np.mean(recent) < 0)
             if go_l:
-                pos = (o[i + 1], i + 1, 1)
+                pos = (o[i + 1], i + 1, 1, paused)
             elif go_s:
-                pos = (o[i + 1], i + 1, -1)
+                pos = (o[i + 1], i + 1, -1, paused)
     return pd.Series(curve, index=idx), np.array(trades)
 
 

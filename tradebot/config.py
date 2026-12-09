@@ -31,3 +31,4 @@ class Config:
     pooled_window: int = 6000    # bars per symbol for the pooled production model
     recency_half: int = 2000     # training-sample weight half-life in bars (0 = off); research4 variant D
     min_backtest_trades: int = 30
+    selfpause_k: int = 0         # self-monitor: pause when mean of last K (real or virtual) trades < 0; 0 = off
