@@ -17,3 +17,5 @@ tradebot/validate_results.json
 tradebot/.venv/
 tradebot/follow_state.json
 tradebot/follow_events.jsonl
+tradebot/nn_state.json
+tradebot/nn_events.jsonl

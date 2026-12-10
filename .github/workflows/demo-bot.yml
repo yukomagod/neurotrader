@@ -44,8 +44,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: |
-            tradebot/follow_state.json
-            tradebot/follow_events.jsonl
+            tradebot/nn_state.json
+            tradebot/nn_events.jsonl
           key: demo-state-${{ github.run_id }}
           restore-keys: demo-state-
       - name: run bot (about 5h45m)
@@ -55,14 +55,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ( while sleep 3600; do bash publish_report.sh || true; done ) &
-          timeout 20700 python follower.py --mode testnet || [ $? -eq 124 ]
+          timeout 20700 python nn_trader.py --mode testnet || [ $? -eq 124 ]
       - name: save bot state
         if: always() && steps.chk.outputs.ok == 'yes'
         uses: actions/cache/save@v4
         with:
           path: |
-            tradebot/follow_state.json
-            tradebot/follow_events.jsonl
+            tradebot/nn_state.json
+            tradebot/nn_events.jsonl
           key: demo-state-${{ github.run_id }}
       - name: summary
         if: always() && steps.chk.outputs.ok == 'yes'
@@ -70,7 +70,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          python paper_report.py --events follow_events.jsonl | tee -a "$GITHUB_STEP_SUMMARY"
+          python paper_report.py --events nn_events.jsonl | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           bash publish_report.sh || echo "report publish failed"
       - name: start the next run (24/7 chain)
