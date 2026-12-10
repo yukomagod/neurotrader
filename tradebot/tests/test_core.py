@@ -276,3 +276,10 @@ def test_follower_reacts_to_each_quote(tmp_path, monkeypatch):
     import json
     ev = [json.loads(l) for l in open(tmp_path / "f.jsonl")]
     assert [e["kind"] for e in ev if e["kind"] != "tick"] == ["enter", "exit"] and ev[-1]["price"] == 100.45
+
+
+def test_nn_trader_refuses_live():
+    import pytest
+    import nn_trader
+    with pytest.raises(SystemExit):
+        nn_trader.run("live")
