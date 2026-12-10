@@ -24,7 +24,7 @@ import fetch_vision as fv
 import research16 as r16
 from bot import make_exchange, runtime_cfg, tsym
 
-THR = 0.60
+THR = float(__import__("os").getenv("NT_THR", "0.55"))   # 0.55 was one of the 3 pre-registered thresholds of research16; at 0.60 the network almost never trades in calm markets
 TRAIN_MONTHS = 6
 STATE, LOG = "nn_state.json", "nn_events.jsonl"
 HOST = __import__("os").getenv("NT_DATA_HOST", "data-api.binance.vision")
