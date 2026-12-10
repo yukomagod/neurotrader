@@ -124,7 +124,9 @@ def run(mode="paper", stop=None):
                 last_dec = minute
                 if now - last_train > 7 * 86400:
                     models, last_train = train(syms), now
-                for sym, (pl, ps, close) in predict(models, syms).items():
+                pr = predict(models, syms)
+                print("decision", time.strftime("%H:%M", time.gmtime(now)), "max P:", {k: round(max(v[0], v[1]), 3) for k, v in pr.items()}, "thr", THR, flush=True)
+                for sym, (pl, ps, close) in pr.items():
                     side = 1 if (pl >= THR and pl >= ps) else (-1 if ps >= THR else 0)
                     fo.log("signal", symbol=sym, pl=pl, ps=ps, close=close, side=side)
                     if (not side or sym in s["positions"] or s["halted"] or not day_ok or len(s["positions"]) >= cfg.max_positions

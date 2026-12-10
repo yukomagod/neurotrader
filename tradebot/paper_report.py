@@ -40,6 +40,8 @@ def summary_dict(ev):
     d = {"updated": int(__import__("time").time() * 1000), "trades": len(ex), "signals": len(sig),
          "equity": tk[-1]["equity"] if tk else None, "last_tick": tk[-1]["t"] if tk else None,
          "entries": sum(1 for e in ev if e["kind"] == "enter"),
+         "max_p": max([max(e.get("pl", 0), e.get("ps", 0)) for e in sig] or [None]) if sig and any("pl" in e for e in sig) else None,
+         "signals_ge_055": sum(1 for e in sig if max(e.get("pl", 0), e.get("ps", 0)) >= 0.55),
          "last_exits": [{k: e.get(k) for k in ("t", "symbol", "why", "price", "ret")} for e in ex[-10:]]}
     if ex:
         r = np.array([e["ret"] for e in ex])
