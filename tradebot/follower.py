@@ -5,7 +5,7 @@ SHORT - mirror image (sell when it is falling, buy back right away when it bounc
   python follower.py --mode testnet     # Binance futures testnet, fake money (keys as for bot.py)
   python follower.py --mode paper       # no orders at all, only the simulation
 
-Mechanics (every POLL seconds, prices from the ticker):
+Mechanics (reacts to EVERY best bid/ask update of the public Binance websocket, i.e. within milliseconds; REST polling is the fallback):
   entry LONG  : price is >= UP above the lowest price of the last WINDOW seconds AND above the price MOM seconds ago
   entry SHORT : price is >= UP below the highest price of the last WINDOW seconds AND below the price MOM seconds ago
   exit        : trailing - price gave back TRAIL from the best price since entry (long: falls, short: bounces);
@@ -27,9 +27,10 @@ import bot
 from bot import MAX_LEVERAGE, cancel_orders, exchange_position_size, make_exchange, runtime_cfg, tsym
 from config import Config
 
+WS_HOST = os.getenv("NT_WS_HOST", "data-stream.binance.vision")   # public Binance market-data stream mirror
 STATE = "follow_state.json"
 LOG = "follow_events.jsonl"
-POLL = 10          # seconds between price checks
+POLL = 10          # seconds between price checks in the REST fallback (the websocket reacts to every quote update)
 WINDOW = 300       # seconds of history for the swing low/high
 MOM = 30           # seconds: price must already be moving in the trade direction
 UP = 0.0025        # entry: this far off the window extreme (0.25%)
@@ -37,6 +38,7 @@ TRAIL = 0.0012     # exit: this much given back from the best price (0.12%)
 SL = 0.006         # hard stop on the exchange (0.6%)
 HOLD = 1800        # max seconds in a trade
 COOLDOWN = 60      # seconds after an exit before the same symbol may enter again
+SLIP = 0.0001      # extra slippage per side on top of bid/ask
 RISK = 0.0025      # max equity loss at the hard stop (0.25%)
 
 
@@ -152,7 +154,7 @@ def close_pos(cfg, ex, sym, p, price, why, s, now):
             cancel_orders(ex, f)   # only AFTER the position is closed
         except Exception:
             pass
-    cost = cfg.futures_fee + cfg.slippage
+    cost = cfg.futures_fee + SLIP   # entries/exits are already at the real bid/ask, so only a small extra slippage
     r = p["side"] * (price / p["entry"] - 1) - 2 * cost
     r = max(r, -1.0 / max(cfg.leverage, 1.0))
     s["equity"] *= 1 + p["frac"] * r
@@ -197,14 +199,106 @@ def tsym_feed(feed, sym):
     return sym + ":USDT" if getattr(feed, "id", "") == "binanceusdm" else sym
 
 
-def run(mode="paper", stop=None):
+def house(cfg, s, ctl, now):
+    """Once per second: day roll, kill switch, state save, minute tick. Returns whether new entries are allowed today."""
+    if now - ctl.get("house", 0) < 1.0:
+        return ctl["day_ok"]
+    ctl["house"] = now
+    day = int(now // 86400)
+    if s["day"] != day:
+        s["day"], s["day_start"] = day, s["equity"]
+    if s["equity"] < s["peak"] * (1 - cfg.max_drawdown) and not s["halted"]:
+        s["halted"] = True
+        print("KILL SWITCH: max drawdown hit, trading halted", flush=True)
+    ctl["day_ok"] = s["equity"] > s["day_start"] * (1 - cfg.daily_loss_limit)
+    if int(now // 60) != s.get("tick_min"):
+        s["tick_min"] = int(now // 60)
+        log("tick", equity=s["equity"], open=len(s["positions"]))
+    save_state(s)
+    return ctl["day_ok"]
+
+
+def on_quote(cfg, ex, sym, bid, ask, now, s, hist, ctl):
+    """One best bid/ask update (websocket) or one polled price (bid == ask). Decides and acts at once."""
+    try:
+        day_ok = house(cfg, s, ctl, now)
+        mid = (bid + ask) / 2
+        h = hist[sym]
+        if not h or now - h[-1][0] >= 1.0:   # 1 Hz history is enough for a 5 min window; exits below use EVERY tick
+            h.append((now, mid))
+        p = s["positions"].get(sym)
+        if p:
+            if ex is not None and now - ctl["chk"].get(sym, 0) >= 5:   # is the exchange-side stop already gone?
+                ctl["chk"][sym] = now
+                if exchange_position_size(ex, cfg, sym) == 0:
+                    close_pos(cfg, ex, sym, p, p["entry"] * (1 - SL * p["side"]), "SL-ex", s, now)
+                    return
+            px = bid if p["side"] > 0 else ask   # the price we could really close at right now
+            why = exit_reason(p, px, now)
+            if why:
+                close_pos(cfg, ex, sym, p, px, why, s, now)
+            return
+        if s["halted"] or not day_ok or len(s["positions"]) >= cfg.max_positions:
+            return
+        if sym in s.get("skip", {}) or now - s["cool"].get(sym, 0) < COOLDOWN:
+            return
+        side = entry_side(list(h)[:-1], now, mid)
+        if side:
+            try:
+                open_pos(cfg, ex, sym, side, ask if side > 0 else bid, s, now)   # buy at the ask, sell at the bid
+            except Exception as e:
+                s["cool"][sym] = now   # do not hammer the exchange
+                print(sym, "order error:", e, flush=True)
+                log("order_error", symbol=sym, side=side, err=str(e)[:200])
+    except Exception as e:   # one symbol must not stop the others
+        print(sym, "error:", e, flush=True)
+
+
+def poll_once(cfg, ex, feed, syms, s, hist, ctl):
+    now = time.time()
+    for sym, price in prices(feed, syms).items():
+        on_quote(cfg, ex, sym, price, price, now, s, hist, ctl)
+
+
+async def stream(cfg, ex, feed, syms, s, hist, ctl, stop):
+    import asyncio
+    import websockets
+    url = f"wss://{WS_HOST}/stream?streams=" + "/".join(x.replace("/", "").lower() + "@bookTicker" for x in syms)
+    names = {x.replace("/", "").upper(): x for x in syms}
+    while not stop.is_set():
+        try:
+            async with websockets.connect(url, ping_interval=20, open_timeout=15) as ws:
+                print("websocket connected", flush=True)
+                last = time.time()
+                while not stop.is_set() and time.time() - last < 30:
+                    try:
+                        m = json.loads(await asyncio.wait_for(ws.recv(), 5))["data"]
+                    except asyncio.TimeoutError:
+                        continue
+                    last = time.time()
+                    sym = names.get(m["s"])
+                    if sym:
+                        on_quote(cfg, ex, sym, float(m["b"]), float(m["a"]), last, s, hist, ctl)
+        except Exception as e:
+            print("stream error:", e, flush=True)
+            log("stream_error", err=str(e)[:200])
+        if not stop.is_set():   # while the stream is down, keep positions managed through REST polling
+            try:
+                poll_once(cfg, ex, feed, syms, s, hist, ctl)
+            except Exception as e:
+                print("poll error:", e, flush=True)
+            await asyncio.sleep(3)
+
+
+def run(mode="paper", stop=None, use_ws=True):
     if mode == "live":
         raise SystemExit("follower.py: live is not allowed (no proven edge, see header)")
     cfg = runtime_cfg()
     ex = make_exchange(cfg, mode)
     feed = bot.data_exchange()   # signals on REAL mainnet prices (testnet books are thin/odd); testnet only fills orders
     syms = list(cfg.symbols)
-    hist = {x: deque(maxlen=WINDOW // POLL * 3) for x in syms}
+    hist = {x: deque(maxlen=WINDOW * 3) for x in syms}
+    ctl = {"chk": {}, "day_ok": True}
     s = load_state(cfg)
     if ex is not None:
         try:
@@ -212,62 +306,34 @@ def run(mode="paper", stop=None):
         except Exception:
             pass
         reconcile(cfg, ex, syms, s)
-    print("follower:", mode, "symbols:", syms, "leverage:", cfg.leverage, flush=True)
-    while not (stop and stop.is_set()):
+    stop = stop or threading.Event()
+    print("follower:", mode, "symbols:", syms, "leverage:", cfg.leverage, "feed:", "websocket" if use_ws else f"REST poll {POLL}s", flush=True)
+    if use_ws:
+        try:
+            import asyncio
+            import websockets  # noqa: F401
+            asyncio.run(stream(cfg, ex, feed, syms, s, hist, ctl, stop))
+            return
+        except ImportError:
+            print("websockets not installed: falling back to REST polling", flush=True)
+    while not stop.is_set():
         t0 = time.time()
         try:
-            now = time.time()
-            day = int(now // 86400)
-            if s["day"] != day:
-                s["day"], s["day_start"] = day, s["equity"]
-            if s["equity"] < s["peak"] * (1 - cfg.max_drawdown) and not s["halted"]:
-                s["halted"] = True
-                print("KILL SWITCH: max drawdown hit, trading halted", flush=True)
-            day_ok = s["equity"] > s["day_start"] * (1 - cfg.daily_loss_limit)
-            px = prices(feed, syms)
-            for sym, price in px.items():
-                try:
-                    hist[sym].append((now, price))
-                    p = s["positions"].get(sym)
-                    if p:
-                        if ex is not None and exchange_position_size(ex, cfg, sym) == 0:   # exchange-side stop fired
-                            close_pos(cfg, ex, sym, p, p["entry"] * (1 - SL * p["side"]), "SL-ex", s, now)
-                            continue
-                        why = exit_reason(p, price, now)
-                        if why:
-                            close_pos(cfg, ex, sym, p, price, why, s, now)
-                        continue
-                    if s["halted"] or not day_ok or len(s["positions"]) >= cfg.max_positions:
-                        continue
-                    if sym in s.get("skip", {}) or now - s["cool"].get(sym, 0) < COOLDOWN:
-                        continue
-                    side = entry_side(list(hist[sym])[:-1], now, price)
-                    if side:
-                        try:
-                            open_pos(cfg, ex, sym, side, price, s, now)
-                        except Exception as e:
-                            s["cool"][sym] = now   # do not hammer the exchange every 10 s
-                            print(sym, "order error:", e, flush=True)
-                            log("order_error", symbol=sym, side=side, err=str(e)[:200])
-                except Exception as e:   # one symbol must not stop the others
-                    print(sym, "error:", e, flush=True)
-            if int(now // 60) != s.get("tick_min"):   # one tick row per minute
-                s["tick_min"] = int(now // 60)
-                log("tick", equity=s["equity"], open=len(s["positions"]))
-            save_state(s)
+            poll_once(cfg, ex, feed, syms, s, hist, ctl)
         except Exception as e:
             print("error:", e, flush=True)
-        while time.time() - t0 < POLL and not (stop and stop.is_set()):
+        while time.time() - t0 < POLL and not stop.is_set():
             time.sleep(0.5)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mode", choices=["paper", "testnet", "live"], default="paper")
+    ap.add_argument("--poll", action="store_true", help="REST polling every POLL s instead of the websocket stream")
     a = ap.parse_args()
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())   # the workflow's `timeout` sends SIGTERM: finish the write, then leave
-    run(a.mode, stop)
+    run(a.mode, stop, use_ws=not a.poll)
 
 
 if __name__ == "__main__":
