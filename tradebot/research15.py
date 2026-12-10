@@ -51,11 +51,11 @@ def get(url):
     raise RuntimeError(f"download failed: {url}")
 
 
-def daily(sym, start):
+def daily(sym, start, span=True):
     p = f"data_cache/f1d/{sym}.csv"
     if os.path.exists(p):
         return pd.read_csv(p)
-    end = min(date.today(), date(start.year + 1, start.month, 1))
+    end = min(date.today(), date(start.year + 1, start.month, 1)) if span else date.today()
     rows = []
     for ym in months_between(start, end):
         raw = get(f"{BASE}/klines/{sym}/1d/{sym}-1d-{ym}.zip")
@@ -67,11 +67,11 @@ def daily(sym, start):
     return d
 
 
-def fund(sym, start):
+def fund(sym, start, span=True):
     p = f"data_cache/f1d/{sym}_fund.csv"
     if os.path.exists(p):
         return pd.read_csv(p)
-    end = min(date.today(), date(start.year + 1, start.month, 1))
+    end = min(date.today(), date(start.year + 1, start.month, 1)) if span else date.today()
     rows = []
     for ym in months_between(start, end):
         raw = get(f"{BASE}/fundingRate/{sym}/{sym}-fundingRate-{ym}.zip")
@@ -122,8 +122,8 @@ def main():
     ob = json.load(open("/tmp/onboard.json"))
     items = [(a, b) for a, b in ob if a >= 1609459200000 and b.isascii() and b.endswith("USDT") and not b[0].isdigit() and b != "BTCUSDT"]
     items = [x for x in items if pd.Timestamp(x[0], unit="ms") < pd.Timestamp.today() - pd.Timedelta(days=EXIT + 5)]
-    btc = daily("BTCUSDT", date(2020, 12, 1))
-    btcf = fund("BTCUSDT", date(2020, 12, 1))
+    btc = daily("BTCUSDT", date(2020, 12, 1), span=False)
+    btcf = fund("BTCUSDT", date(2020, 12, 1), span=False)
     with ThreadPoolExecutor(8) as ex:
         out = [r for r in ex.map(lambda it: one(it, btc, btcf), items) if r]
     df = pd.DataFrame(out)

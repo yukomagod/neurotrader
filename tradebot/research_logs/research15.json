@@ -1,0 +1,53 @@
+{
+ "symbols": 446,
+ "trades": 442,
+ "stops": 172,
+ "net": {
+  "mean_pct": 6.26,
+  "median_pct": 14.4,
+  "t_month": 1.17,
+  "ex_top5pct_mean_pct": 2.18,
+  "by_period": {
+   "2021-23": {
+    "n": 117,
+    "mean_pct": 6.89,
+    "t_month": 1.34
+   },
+   "2024": {
+    "n": 112,
+    "mean_pct": 13.29,
+    "t_month": 1.37
+   },
+   "2025-26": {
+    "n": 213,
+    "mean_pct": 2.21,
+    "t_month": -0.87
+   }
+  },
+  "worst_pct": -90.2
+ },
+ "unhedged": {
+  "mean_pct": 2.79,
+  "median_pct": 11.81,
+  "t_month": 0.4,
+  "ex_top5pct_mean_pct": -1.42,
+  "by_period": {
+   "2021-23": {
+    "n": 117,
+    "mean_pct": 3.68,
+    "t_month": 0.95
+   },
+   "2024": {
+    "n": 112,
+    "mean_pct": 1.77,
+    "t_month": -0.39
+   },
+   "2025-26": {
+    "n": 213,
+    "mean_pct": 2.84,
+    "t_month": -0.66
+   }
+  },
+  "worst_pct": -80.6
+ }
+}
