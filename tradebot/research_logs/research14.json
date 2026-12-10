@@ -1,0 +1,153 @@
+{
+ "coins_fresh": [
+  "AAVE",
+  "ALGO",
+  "APT",
+  "ARB",
+  "BCH",
+  "EGLD",
+  "ETC",
+  "FIL",
+  "INJ",
+  "MANA",
+  "OP",
+  "SAND",
+  "SUI",
+  "XLM",
+  "BTC"
+ ],
+ "coins_main": [
+  "ADA",
+  "ATOM",
+  "AVAX",
+  "BNB",
+  "BTC",
+  "DOGE",
+  "DOT",
+  "ETH",
+  "LINK",
+  "LTC",
+  "NEAR",
+  "SOL",
+  "TRX",
+  "UNI",
+  "XRP"
+ ],
+ "variants": 3,
+ "results": {
+  "C1": {
+   "DEV": {
+    "days": 1095,
+    "ann_pct": 12.2,
+    "sharpe": 7.31,
+    "maxdd_pct": -1.23,
+    "by_year_pct": {
+     "2021": 31.6,
+     "2022": 1.7,
+     "2023": 5.6
+    },
+    "neg_months": "3/36"
+   },
+   "HOLD": {
+    "days": 1065,
+    "ann_pct": 3.7,
+    "sharpe": 6.04,
+    "maxdd_pct": -0.49,
+    "by_year_pct": {
+     "2024": 9.7,
+     "2025": 1.4,
+     "2026": 0.0
+    },
+    "neg_months": "9/35"
+   },
+   "U1": {
+    "days": 974,
+    "ann_pct": 2.5,
+    "sharpe": 5.99,
+    "maxdd_pct": -0.3,
+    "by_year_pct": {
+     "2024": 3.4,
+     "2025": 1.9,
+     "2026": 1.3
+    },
+    "neg_months": "5/32"
+   }
+  },
+  "C2": {
+   "DEV": {
+    "days": 1095,
+    "ann_pct": 4.9,
+    "sharpe": 10.69,
+    "maxdd_pct": -0.14,
+    "by_year_pct": {
+     "2021": 10.7,
+     "2022": 1.4,
+     "2023": 2.7
+    },
+    "neg_months": "2/36"
+   },
+   "HOLD": {
+    "days": 1065,
+    "ann_pct": 2.3,
+    "sharpe": 15.07,
+    "maxdd_pct": -0.14,
+    "by_year_pct": {
+     "2024": 4.1,
+     "2025": 1.7,
+     "2026": 1.0
+    },
+    "neg_months": "3/35"
+   },
+   "U1": {
+    "days": 974,
+    "ann_pct": 3.6,
+    "sharpe": 17.43,
+    "maxdd_pct": -0.33,
+    "by_year_pct": {
+     "2024": 4.5,
+     "2025": 3.4,
+     "2026": 1.7
+    },
+    "neg_months": "3/32"
+   }
+  },
+  "C3": {
+   "DEV": {
+    "days": 1095,
+    "ann_pct": 8.6,
+    "sharpe": 4.87,
+    "maxdd_pct": -3.59,
+    "by_year_pct": {
+     "2021": 30.4,
+     "2022": -1.5,
+     "2023": -0.3
+    },
+    "neg_months": "22/36"
+   },
+   "HOLD": {
+    "days": 1065,
+    "ann_pct": -0.5,
+    "sharpe": -0.79,
+    "maxdd_pct": -5.08,
+    "by_year_pct": {
+     "2024": 2.3,
+     "2025": -2.7,
+     "2026": -0.9
+    },
+    "neg_months": "20/35"
+   },
+   "U1": {
+    "days": 974,
+    "ann_pct": -1.9,
+    "sharpe": -5.0,
+    "maxdd_pct": -4.93,
+    "by_year_pct": {
+     "2024": -2.4,
+     "2025": -1.9,
+     "2026": -0.7
+    },
+    "neg_months": "18/32"
+   }
+  }
+ }
+}
