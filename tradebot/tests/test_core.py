@@ -252,3 +252,27 @@ def test_follower_open_position_failsafe(tmp_path, monkeypatch):
     ex2 = _FakeEx()
     fo.open_pos(cfg, ex2, "XRP/USDT", -1, 100.0, s, 3.0)                # healthy short: entry + stop, recorded
     assert ex2.orders[0][:2] == ("market", "sell") and s["positions"]["XRP/USDT"]["side"] == -1
+
+
+def test_follower_reacts_to_each_quote(tmp_path, monkeypatch):
+    import follower as fo
+    monkeypatch.setattr(fo, "LOG", str(tmp_path / "f.jsonl"))
+    monkeypatch.setattr(fo, "STATE", str(tmp_path / "st.json"))
+    cfg = Config()
+    s = fo.load_state(cfg)
+    hist = {"XRP/USDT": fo.deque(maxlen=900)}
+    ctl = {"chk": {}, "day_ok": True}
+    t = 1_000_000.0
+    for i in range(300):                                   # 5 flat minutes of quotes, 1 per second
+        fo.on_quote(cfg, None, "XRP/USDT", 100.0, 100.02, t + i, s, hist, ctl)
+    assert not s["positions"]
+    fo.on_quote(cfg, None, "XRP/USDT", 100.4, 100.42, t + 300, s, hist, ctl)     # price jumps up -> buys at the ASK at once
+    p = s["positions"]["XRP/USDT"]
+    assert p["side"] == 1 and p["entry"] == 100.42
+    fo.on_quote(cfg, None, "XRP/USDT", 100.6, 100.62, t + 301, s, hist, ctl)     # keeps rising: holds
+    assert "XRP/USDT" in s["positions"]
+    fo.on_quote(cfg, None, "XRP/USDT", 100.45, 100.47, t + 302, s, hist, ctl)    # first real drop (bid < best*(1-TRAIL)) -> sells at the BID at once
+    assert "XRP/USDT" not in s["positions"]
+    import json
+    ev = [json.loads(l) for l in open(tmp_path / "f.jsonl")]
+    assert [e["kind"] for e in ev if e["kind"] != "tick"] == ["enter", "exit"] and ev[-1]["price"] == 100.45
