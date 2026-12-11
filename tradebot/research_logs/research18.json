@@ -1,0 +1,73 @@
+{
+ "cut_ts": 1764547170000,
+ "results": {
+  "M=0.01": {
+   "A": {
+    "conservative": {
+     "n": 6025,
+     "gross_bp": 2.22,
+     "net_bp": -13.37,
+     "t": -4.34,
+     "months_pos": "1/12"
+    },
+    "realistic": {
+     "n": 6025,
+     "gross_bp": 2.22,
+     "net_bp": -6.37,
+     "t": -2.07,
+     "months_pos": "3/12"
+    }
+   },
+   "B": {
+    "conservative": {
+     "n": 3368,
+     "gross_bp": 0.12,
+     "net_bp": -11.0,
+     "t": -3.21,
+     "months_pos": "0/12"
+    },
+    "realistic": {
+     "n": 3368,
+     "gross_bp": 0.12,
+     "net_bp": -4.0,
+     "t": -1.17,
+     "months_pos": "1/12"
+    }
+   }
+  },
+  "M=0.015": {
+   "A": {
+    "conservative": {
+     "n": 2080,
+     "gross_bp": 4.57,
+     "net_bp": -2.55,
+     "t": -0.42,
+     "months_pos": "4/12"
+    },
+    "realistic": {
+     "n": 2080,
+     "gross_bp": 4.57,
+     "net_bp": 4.45,
+     "t": 0.73,
+     "months_pos": "5/12"
+    }
+   },
+   "B": {
+    "conservative": {
+     "n": 1017,
+     "gross_bp": 7.61,
+     "net_bp": -2.97,
+     "t": -0.41,
+     "months_pos": "4/12"
+    },
+    "realistic": {
+     "n": 1017,
+     "gross_bp": 7.61,
+     "net_bp": 4.03,
+     "t": 0.56,
+     "months_pos": "6/12"
+    }
+   }
+  }
+ }
+}
