@@ -283,3 +283,26 @@ def test_nn_trader_refuses_live():
     import nn_trader
     with pytest.raises(SystemExit):
         nn_trader.run("live")
+
+
+def test_fader_rule(tmp_path, monkeypatch):
+    import fader
+    import follower as fo
+    now = 1_000_000.0
+    flat = [(now - 300 + i * 10, 100.0) for i in range(31)]
+    assert fader.decide(flat, now, 100.0) == 0
+    assert fader.decide(flat, now, 102.0) == -1      # jumped +2% in 5 min -> fade = SHORT
+    assert fader.decide(flat, now, 98.0) == 1        # dropped -2% -> LONG
+    assert fader.decide(flat, now, 101.0) == 0       # +1% is below 1.5%
+    monkeypatch.setattr(fo, "LOG", str(tmp_path / "f.jsonl"))
+    monkeypatch.setattr(fo, "STATE", str(tmp_path / "s.json"))
+    cfg = Config()
+    s = fo.load_state(cfg)
+    hist = {"X/USDT": fo.deque(maxlen=900)}
+    ctl = {"chk": {}, "day_ok": True}
+    for i in range(300):
+        fader.on_quote(cfg, None, "X/USDT", 100.0, 100.02, now + i, s, hist, ctl)
+    fader.on_quote(cfg, None, "X/USDT", 102.0, 102.02, now + 301, s, hist, ctl)
+    assert s["positions"]["X/USDT"]["side"] == -1
+    fader.on_quote(cfg, None, "X/USDT", 101.0, 101.02, now + 301 + fader.HOLD + 1, s, hist, ctl)   # time exit after an hour
+    assert "X/USDT" not in s["positions"]

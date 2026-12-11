@@ -19,3 +19,5 @@ tradebot/follow_state.json
 tradebot/follow_events.jsonl
 tradebot/nn_state.json
 tradebot/nn_events.jsonl
+tradebot/fade_state.json
+tradebot/fade_events.jsonl
