@@ -21,3 +21,5 @@ tradebot/nn_state.json
 tradebot/nn_events.jsonl
 tradebot/fade_state.json
 tradebot/fade_events.jsonl
+tradebot/carry_state.json
+tradebot/carry_events.jsonl
