@@ -306,3 +306,16 @@ def test_fader_rule(tmp_path, monkeypatch):
     assert s["positions"]["X/USDT"]["side"] == -1
     fader.on_quote(cfg, None, "X/USDT", 101.0, 101.02, now + 301 + fader.HOLD + 1, s, hist, ctl)   # time exit after an hour
     assert "X/USDT" not in s["positions"]
+
+
+def test_carry_rules():
+    import carry_bot as c
+    assert c.choose({"A": 0.0001, "B": 0.0004}, None) == "B"
+    assert c.choose({"A": 0.00002}, None) is None            # below the minimum rate: stay in cash
+    assert c.choose({"A": 0.00020, "B": 0.00022}, "A") == "A"  # small gap: no costly switch
+    assert abs(c.settle(100, 0.0001) - 100.005) < 1e-9
+    import pytest
+    with pytest.raises(SystemExit):
+        import sys
+        sys.argv = ["carry_bot", "--mode", "live"]
+        c.main()
