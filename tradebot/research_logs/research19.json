@@ -1,0 +1,46 @@
+{
+ "coins": [
+  "AVAX/USDT",
+  "DOT/USDT",
+  "LTC/USDT",
+  "TRX/USDT",
+  "ATOM/USDT",
+  "NEAR/USDT",
+  "UNI/USDT"
+ ],
+ "cut_ts": 1764547170000,
+ "events": 3467,
+ "A": {
+  "realistic": {
+   "n": 1925,
+   "gross_bp": 4.53,
+   "net_bp": -10.83,
+   "t": -1.66,
+   "months_pos": "4/12"
+  },
+  "conservative": {
+   "n": 1925,
+   "gross_bp": 4.53,
+   "net_bp": -17.83,
+   "t": -2.74,
+   "months_pos": "3/12"
+  }
+ },
+ "B": {
+  "realistic": {
+   "n": 1542,
+   "gross_bp": 2.8,
+   "net_bp": -4.16,
+   "t": -0.68,
+   "months_pos": "4/12"
+  },
+  "conservative": {
+   "n": 1542,
+   "gross_bp": 2.8,
+   "net_bp": -11.16,
+   "t": -1.81,
+   "months_pos": "3/12"
+  }
+ },
+ "inclusion_criterion_passed": false
+}
