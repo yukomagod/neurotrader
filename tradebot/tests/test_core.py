@@ -313,6 +313,9 @@ def test_carry_rules():
     assert c.choose({"A": 0.0001, "B": 0.0004}, None) == "B"
     assert c.choose({"A": 0.00002}, None) is None            # below the minimum rate: stay in cash
     assert c.choose({"A": 0.00020, "B": 0.00022}, "A") == "A"  # small gap: no costly switch
+    assert c.choose({"A": 0.0001, "B": 0.0003}, "A") == "A"   # gap below the payback threshold
+    assert c.choose({"A": 0.00005, "B": 0.00005}, "A") == "A" # low but positive funding: stay, leaving costs more
+    assert c.choose({"A": -0.0001, "B": 0.00002}, "A") is None
     assert abs(c.settle(100, 0.0001) - 100.005) < 1e-9
     import pytest
     with pytest.raises(SystemExit):
