@@ -13,7 +13,7 @@ import bot
 
 STATE, LOG = "carry_state.json", "carry_events.jsonl"
 MIN_RATE = 0.00008      # per 8h (~8.8 %/yr): below this we stay in cash
-SWITCH_GAP = 0.00010    # switch coin only if another coin pays this much more per 8h
+SWITCH_GAP = 0.00040    # switch only if another coin pays this much more per 8h: a switch costs ~0.14% of capital, the extra income is gap/2 per 8h -> payback ~2 weeks at least
 RT_COST = 0.0014        # round trip on the invested capital: spot 0.1%x2 + perp 0.04%x2 on half each ~ 0.14% of capital
 SETTLE_HOURS = (0, 8, 16)
 
@@ -30,7 +30,7 @@ def choose(rates, cur):
     best = max(rates, key=rates.get)
     if cur is None or cur not in rates:
         return best if rates[best] >= MIN_RATE else None
-    if rates[cur] < MIN_RATE * 0.5 and rates[best] < MIN_RATE:
+    if rates[cur] < 0 and rates[best] < MIN_RATE:      # leave to cash only when funding is NEGATIVE (leaving costs ~0.07%)
         return None
     return best if rates[best] - rates[cur] >= SWITCH_GAP and rates[best] >= MIN_RATE else cur
 
