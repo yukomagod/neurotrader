@@ -13,7 +13,7 @@ import bot
 
 STATE, LOG = "carry_state.json", "carry_events.jsonl"
 MIN_RATE = 0.00008      # per 8h (~8.8 %/yr): below this we stay in cash
-SWITCH_GAP = 0.00040    # switch only if another coin pays this much more per 8h: a switch costs ~0.14% of capital, the extra income is gap/2 per 8h -> payback ~2 weeks at least
+SWITCH_GAP = 0.00040    # switch only if another coin pays this much more per 8h: a switch costs ~0.14% of capital, the extra income is gap/2 per 8h -> payback at the threshold = 7 settlements (~2.3 days) IF the gap persists
 RT_COST = 0.0014        # round trip on the invested capital: spot 0.1%x2 + perp 0.04%x2 on half each ~ 0.14% of capital
 SETTLE_HOURS = (0, 8, 16)
 
