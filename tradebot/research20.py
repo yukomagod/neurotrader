@@ -11,6 +11,9 @@ PRE-REGISTERED before running (nothing tuned afterwards):
   verdict   : variant works only if EVERY contract is net positive AND annualised net return on capital > 5% in BOTH halves
               (DEV = expiries 2023-2024, HOLD = expiries 2025-2026). NOT modelled (real result worse): margin calls on a rally,
               exchange risk, basis mark-to-market, taxes. Capital is locked for the whole quarter.
+CORRECTION (2026-12-23, after the first run; criteria unchanged): the first version used the 23:59 UTC spot close against the future's 08:00 UTC
+  settlement, which added ~16 h of market moves (up to +-4%) to every contract. Delivery settles at the average spot index before 08:00 UTC and the spot
+  is sold in the same window, so realised = premium (the small tracking error of that sale is not modelled).
 usage: python research20.py (writes research_logs/research20.json)"""
 import datetime as dt
 import io
@@ -82,7 +85,7 @@ def run():
                 continue
             days = (e - prev).days
             prem = fut[prev] / spot[prev] - 1
-            real = prem + (spot[e] - fut[e]) / spot[prev]
+            real = prem      # CORRECTED, see the docstring: delivery settles at the spot index, so the premium at entry is what is locked in
             rows.append({"coin": coin, "exp": str(e), "days": days, "prem": prem, "ann": prem * 365 / days,
                          "net": real - COST, "net_cap": (real - COST) / (1 + 1 / LEV)})
     df = pd.DataFrame([r for r in rows if "skip" not in r])
