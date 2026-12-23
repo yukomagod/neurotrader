@@ -322,3 +322,24 @@ def test_carry_rules():
         import sys
         sys.argv = ["carry_bot", "--mode", "live"]
         c.main()
+
+
+def test_quarterly_carry():
+    import datetime as dt
+    import pytest
+    import sys
+    import quarterly_bot as q
+    assert q.last_friday(2026, 12) == dt.date(2026, 12, 25) and q.next_expiry(dt.date(2026, 12, 22), 14) == dt.date(2027, 3, 26)
+    for end in (50.0, 200.0):                       # the result must not depend on where the price goes
+        s = {"equity": 100.0}
+        ev = q.step(s, dt.date(2026, 12, 22), lambda e: (100.0, 102.0))
+        assert ev[0][0] == "enter" and abs(s["equity"] - 100 * (1 - q.SPOT - q.SHORT)) < 1e-9
+        q.step(s, dt.date(2027, 1, 5), lambda e: (end, end * 1.01))
+        ev = q.step(s, dt.date(2027, 3, 26), lambda e: (end, end * 0.99))      # delivery, next premium negative -> dollars
+        assert [k for k, _ in ev] == ["exit", "sell_coin"] and s["pos"] is None and s["coin"] is False
+        assert abs(s["equity"] - 100 * (1 - q.SPOT - q.SHORT) * 1.02 * (1 - q.DELIV) * (1 - q.SPOT)) < 1e-9
+    s = {"equity": 100.0}
+    assert q.step(s, dt.date(2026, 12, 22), lambda e: (100.0, 100.1)) == [] and s["equity"] == 100.0   # premium below costs: no trade
+    sys.argv = ["quarterly_bot", "--mode", "live"]
+    with pytest.raises(SystemExit):
+        q.main()

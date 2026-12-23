@@ -23,3 +23,5 @@ tradebot/fade_state.json
 tradebot/fade_events.jsonl
 tradebot/carry_state.json
 tradebot/carry_events.jsonl
+tradebot/quarterly_state.json
+tradebot/quarterly_events.jsonl
