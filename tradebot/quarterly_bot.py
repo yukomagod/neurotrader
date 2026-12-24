@@ -6,6 +6,7 @@ Prices come from data.binance.vision daily files, so the demo is up to ~1 day be
 usage: python quarterly_bot.py [--once]"""
 import sysutil  # noqa: F401
 import argparse
+import copy
 import datetime as dt
 import io
 import time
@@ -18,7 +19,12 @@ import carry_bot as cb
 
 COIN = "BTC"
 SPOT, SHORT, DELIV = 0.0012, 0.0008, 0.00015   # the costs of research23.py
+WAIT_DAYS = 3                                  # how long to wait for a missing futures file before skipping that day
 MIN_DAYS = 14                                  # do not open a contract this close to delivery
+
+
+class NotReady(Exception):
+    """The futures file of the day is not published yet (it appears ~4 h after the spot file)."""
 
 
 def last_friday(y, m):
@@ -79,7 +85,7 @@ def bars(path):
     return out
 
 
-def quotes(day):
+def quotes(day, wait=False):
     """px() for step(): the last hour of `day` that both markets have (on a delivery day too: the next contract keeps trading)."""
     spot = bars(f"spot/daily/klines/{COIN}USDT/1h/{COIN}USDT-1h-{day}")
     if not spot:
@@ -88,6 +94,8 @@ def quotes(day):
     def px(exp):
         sym = f"{COIN}USD_{exp:%y%m%d}"
         fut = bars(f"futures/cm/daily/klines/{sym}/1h/{sym}-1h-{day}")
+        if fut is None and wait:
+            raise NotReady(sym)
         both = sorted(set(spot) & set(fut or {}))
         return (spot[both[-1]], fut[both[-1]]) if both else None
     return px
@@ -97,10 +105,17 @@ def advance(s, today):
     """Process every finished day that has data and was not processed yet (catches up after an outage)."""
     d = dt.date.fromisoformat(s["day"]) + dt.timedelta(days=1) if s.get("day") else today - dt.timedelta(days=2)
     while d < today:
-        px = quotes(d)
+        px = quotes(d, wait=(today - d).days <= WAIT_DAYS)
         if px is None:
             return                      # the daily file is not published yet
-        for kind, kw in step(s, d, px):
+        new = copy.deepcopy(s)          # step() may stop half-way (delivered, next contract not published): keep the old state then
+        try:
+            events = step(new, d, px)
+        except NotReady:
+            return
+        s.clear()
+        s.update(new)
+        for kind, kw in events:
             cb.log(kind, **kw)
             print(d, kind, kw, flush=True)
         s["day"] = str(d)
