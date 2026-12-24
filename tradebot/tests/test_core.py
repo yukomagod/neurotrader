@@ -343,3 +343,19 @@ def test_quarterly_carry():
     sys.argv = ["quarterly_bot", "--mode", "live"]
     with pytest.raises(SystemExit):
         q.main()
+
+
+def test_quarterly_waits_for_futures_file(monkeypatch, tmp_path):
+    import datetime as dt
+    import quarterly_bot as q
+    monkeypatch.setattr(q.cb, "STATE", str(tmp_path / "s.json"))
+    monkeypatch.setattr(q.cb, "LOG", str(tmp_path / "e.jsonl"))
+    files = {"spot": {1: 100.0}, "futures": None}
+    monkeypatch.setattr(q, "bars", lambda path: files[path.split("/")[0]])
+    pos = {"symbol": "BTCUSD_261225", "exp": "2026-12-25", "eq": 100.0, "s0": 100.0, "f0": 101.0, "opened": "x"}
+    s = {"equity": 100.0, "coin": True, "day": "2026-12-24", "pos": dict(pos)}
+    q.advance(s, dt.date(2026, 12, 26))                       # delivery day: spot file is there, futures file is not
+    assert s["day"] == "2026-12-24" and s["pos"] == pos       # nothing half-done
+    files["futures"] = {1: 102.0}
+    q.advance(s, dt.date(2026, 12, 26))
+    assert s["day"] == "2026-12-25" and s["pos"]["symbol"] == "BTCUSD_270326"
