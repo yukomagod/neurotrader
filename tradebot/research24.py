@@ -70,6 +70,7 @@ def data():
             for q in range(i[0] + 1, i[-1]):        # holes of up to 3 days inside a series
                 if np.isnan(c[q, j]):
                     c[q, j], v[q, j] = c[q - 1, j], 0
+        os.makedirs(os.path.dirname(CACHE), exist_ok=True)
         np.savez_compressed(CACHE, c=c[:-1], v=v[:-1], names=[s for s, _ in cols], day=np.datetime64(t0, "ms").astype("M8[D]") + np.arange(n - 1))
     z = np.load(CACHE)
     return z["c"], z["v"], [str(x) for x in z["names"]], z["day"]
@@ -108,7 +109,7 @@ def stats(r):
                 dd=100 * (e / np.maximum.accumulate(np.r_[1, e])[1:] - 1).min())
 
 
-def nn_predictions(c, v, vol, mondays, top50, year):
+def nn_predictions(c, v, vol, mondays, top50, year, years=None):
     from sklearn.neural_network import MLPRegressor
     btc = 0
     sd = vol / 365 ** .5
@@ -125,13 +126,15 @@ def nn_predictions(c, v, vol, mondays, top50, year):
     idx = [(i, j) for i in mondays for j in top50[i]]
     I, J = np.array([a for a, _ in idx]), np.array([b for _, b in idx])
     X, Y = np.clip(np.nan_to_num(x[I, J]), -10, 10), y[I, J]
-    for yr in range(2019, year.max() + 1):
+    for yr in years or range(2019, year.max() + 1):
         first = np.argmax(year == yr)
         tr, te = (I + 7 < first) & ~np.isnan(Y), year[I] == yr
         m, s = X[tr].mean(0), X[tr].std(0) + 1e-9
         ps = [MLPRegressor(hidden_layer_sizes=(32, 16), alpha=1e-2, early_stopping=True, max_iter=200, random_state=k).fit((X[tr] - m) / s, Y[tr]).predict((X[te] - m) / s) for k in range(5)]
         pred[I[te], J[te]] = np.mean(ps, 0)
     ok = ~np.isnan(pred[I, J]) & ~np.isnan(Y)
+    if years:
+        return pred, None, None                      # production (trend_bot.py): only the forecast is needed
     return pred, float(np.corrcoef(pred[I, J][ok], Y[ok])[0, 1]), int(ok.sum())
 
 

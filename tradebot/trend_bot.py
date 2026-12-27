@@ -1,8 +1,9 @@
-"""Demo (PAPER, no orders, no keys used): SLOW TREND FOLLOWING of round 24 (research24.py) on live Binance spot prices.
+"""Demo (PAPER, no orders, no keys used): SLOW TREND FOLLOWING + NEURAL NETWORK, rounds 24-25 (research24.py, research25.py), on live Binance spot prices.
 Every Monday 00:00 UTC: score = mean sign of the 28/91/182-day return; weight = max(score, 0) * min(1, 40% / volatility) / number of coins; the rest is
-cash. No leverage, no shorts. Two paper accounts: T1 = the 10 most traded coins (the registered PRIMARY rule), T2 = BTC only.
-Kill switch: an account that falls 40% below its peak goes to cash and stays there. Backtest 2018-07..2026-12, net: T1 13%/year, worst drawdown -24%,
-2024-26 8%/year, 2025 and 2026 slightly NEGATIVE. Losing years are normal for this rule. It is an edge in a backtest, not a guarantee.
+cash. No leverage, no shorts. Paper accounts: E1 (MAIN) = one third each of T1 (trend, the 10 most traded coins),
+T2 (trend, BTC only) and N1 (the network decides in/out for the same 10 coins); T1, T2 and N1 also run separately for comparison.
+Kill switch: an account that falls 40% below its peak goes to cash and stays there. Backtest 2019..2026-12, net: E1 23%/year, worst drawdown -20%,
+but 2022 -8%, 2025 -0.1%, 2026 +3%; coins ranked 11-30 (the fresh check) made much less. Losing years are normal for this rule. It is an edge in a backtest, not a guarantee.
 usage: python trend_bot.py [--once]"""
 import sysutil  # noqa: F401
 import argparse
@@ -10,7 +11,7 @@ import datetime as dt
 import json
 import os
 import time
-from concurrent.futures import ThreadPoolExecutor
+import warnings
 
 import numpy as np
 import requests
@@ -19,7 +20,8 @@ import bot
 import carry_bot as cb
 import research24 as R
 
-ACCOUNTS = ("T1", "T2")
+ACCOUNTS = ("E1", "T1", "T2", "N1")
+MAIN = "E1"
 KILL_DD = 0.40
 
 
@@ -54,20 +56,38 @@ def get(path, **params):
     return r.json()
 
 
-def signals(now):
-    """Target weights per account from finished daily candles, the same universe rule as the backtest."""
-    today = int(dt.datetime(now.year, now.month, now.day, tzinfo=dt.timezone.utc).timestamp() * 1000)
-    syms = [s["symbol"] for s in get("exchangeInfo")["symbols"] if s["quoteAsset"] == "USDT" and s["status"] == "TRADING" and s["baseAsset"] not in R.SKIP
-            and (s["baseAsset"] in R.KEEP or not R.LEV.match(s["baseAsset"]))]
+def universe(c, v, i):
+    """Coins by median 90-day volume, the backtest rule: traded now and at least 200 days of history."""
+    ok = np.flatnonzero(~np.isnan(c[i]) & ~np.isnan(c[i - 199]))
+    return ok[np.argsort(-np.median(v[i - 89:i + 1, ok], 0))][:50]
 
-    def one(s):
-        k = [x for x in get("klines", symbol=s, interval="1d", limit=201) if x[0] < today]
-        return s, [float(x[4]) for x in k], [float(x[7]) for x in k]
-    with ThreadPoolExecutor(8) as ex:
-        rows = [r for r in ex.map(one, syms) if len(r[1]) >= 200]
-    c = {s: k for s, k, _ in rows}
-    top = sorted(rows, key=lambda r: -np.median(r[2][-90:]))[:R.TOP]
-    return {"T1": {s: target(k) / len(top) for s, k, _ in top}, "T2": {"BTCUSDT": target(c["BTCUSDT"])}}
+
+def panel_weights(c, v, names, day):
+    """Target weights of every account from the daily panel (last row = last finished day). The network is trained as in the backtest:
+    on weeks that ended before the current calendar year."""
+    o = [names.index("BTCUSDT")] + [j for j in range(len(names)) if names[j] != "BTCUSDT"]
+    c, v, names = c[:, o], v[:, o], [names[j].split("#")[0] for j in o]
+    last, year = len(day) - 1, day.astype("M8[Y]").astype(int) + 1970
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        win = np.lib.stride_tricks.sliding_window_view(np.vstack([np.full((59, c.shape[1]), np.nan), np.log(c / R.lag(c, 1))]), 60, axis=0)
+        vol = np.maximum(win.std(-1) * 365 ** .5, 0.05)
+        weeks = [i for i in range(200, last) if (day[i].astype(int) + 3) % 7 == 6] + [last]
+        pred = R.nn_predictions(c, v, vol, weeks, {i: universe(c, v, i) for i in weeks}, year, [int(year[last])])[0]
+    top = universe(c, v, last)[:R.TOP]
+    t1 = {names[j]: target(c[-200:, j]) / len(top) for j in top}
+    t2 = {"BTCUSDT": target(c[-200:, 0])}
+    n1 = {names[j]: float(pred[last, j] > 0) * min(1.0, R.VOL_T / vol[last, j]) / len(top) for j in top}
+    return {"T1": t1, "T2": t2, "N1": n1, "E1": {s: (t1.get(s, 0) + t2.get(s, 0) + n1.get(s, 0)) / 3 for s in {*t1, *t2}}}
+
+
+def signals(now):
+    if os.path.exists(R.CACHE):
+        os.remove(R.CACHE)              # always fresh candles (about 3 minutes once a week)
+    c, v, names, day = R.data()
+    if (now.date() - day[-1].astype(object)).days != 1:
+        raise KeyError(f"last finished candle is {day[-1]}")
+    return panel_weights(c, v, names, day)
 
 
 def prices(syms):
@@ -83,13 +103,13 @@ def step(s, now, sig, px):
         p = px({x for a in s["acc"].values() for x in a["qty"]} | {x for d in w.values() for x in d})
         for n, a in s["acc"].items():
             eq = equity(a, p)
-            if n == "T1" and s.get("week"):
-                cb.log("exit", symbol="T1", side=1, why="week", price=None, ret=eq / a["week_eq"] - 1, equity=eq)
+            if n == MAIN and s.get("week"):
+                cb.log("exit", symbol=MAIN, side=1, why="week", price=None, ret=eq / a["week_eq"] - 1, equity=eq)
             a["week_eq"] = eq
             if not a.get("killed"):
                 rebalance(a, w[n], p)
         s["week"] = wk
-        cb.log("enter", symbol="T1", side=1, weights=w)
+        cb.log("enter", symbol=MAIN, side=1, weights=w)
     p = px({x for a in s["acc"].values() for x in a["qty"]})
     for n, a in s["acc"].items():
         eq = equity(a, p)
@@ -97,7 +117,7 @@ def step(s, now, sig, px):
         if eq < a["peak"] * (1 - KILL_DD) and not a.get("killed"):
             rebalance(a, {}, p)
             a["killed"] = True
-            cb.log("kill", account=n, equity=equity(a, p) if n == "T1" else None)
+            cb.log("kill", account=n, equity=equity(a, p) if n == MAIN else None)
         a["eq"] = equity(a, p)
         a["weights"] = {x: round(q * p[x] / a["eq"], 4) for x, q in a["qty"].items()}
 
@@ -111,8 +131,12 @@ def main():
         raise SystemExit("trend_bot: live is refused (paper-only demo)")
     cb.STATE, cb.LOG = "trend_state.json", "trend_events.jsonl"
     e0 = bot.runtime_cfg().start_equity
-    s = json.load(open(cb.STATE)) if os.path.exists(cb.STATE) else {
-        "acc": {n: {"cash": e0, "qty": {}, "peak": e0, "eq": e0, "week_eq": e0, "weights": {}} for n in ACCOUNTS}}
+    s = json.load(open(cb.STATE)) if os.path.exists(cb.STATE) else {"acc": {}}
+    for n in ACCOUNTS:
+        if n not in s["acc"]:           # first start, or an account added later: trade at once, do not wait for Monday
+            s["acc"][n] = {"cash": e0, "qty": {}, "peak": e0, "eq": e0, "week_eq": e0, "weights": {}}
+            s["week"] = None
+    cb.save(s)
     while True:
         try:
             step(s, dt.datetime.now(dt.timezone.utc), signals, prices)
@@ -123,7 +147,7 @@ def main():
         acc = {n: {"equity": x["eq"], "weights": x["weights"], "killed": bool(x.get("killed"))} for n, x in s["acc"].items()}
         if os.path.exists("quarterly_state.json"):
             acc["carry"] = {"equity": json.load(open("quarterly_state.json"))["equity"]}
-        cb.log("tick", equity=s["acc"]["T1"]["eq"], accounts=acc)
+        cb.log("tick", equity=s["acc"][MAIN]["eq"], accounts=acc)
         print(dt.datetime.now(dt.timezone.utc).strftime("%F %T"), s.get("week"), json.dumps(acc), flush=True)
         if a.once:
             return
