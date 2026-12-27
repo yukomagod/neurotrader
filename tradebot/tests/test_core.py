@@ -368,6 +368,7 @@ def test_trend_bot(monkeypatch, tmp_path):
     import sys
     import trend_bot as t
     monkeypatch.setattr(t.cb, "LOG", str(tmp_path / "e.jsonl"))
+    monkeypatch.setattr(t, "MAIN", "T1")
     up, down = np.exp(np.arange(200) * .01), np.exp(-np.arange(200) * .01)
     assert t.target(up) == 1.0 and t.target(down) == 0.0                     # calm uptrend: fully in, never above 1; downtrend: cash
     noisy = up * np.exp(np.where(np.arange(200) % 2, .05, -.05))
@@ -399,3 +400,17 @@ def test_trend_bot_matches_backtest_rule():
     vol = np.log(c[-60:, 0] / c[-61:-1, 0]).std() * 365 ** .5
     score = sum(np.sign(c / R.lag(c, k) - 1)[-1, 0] for k in R.LB) / 3
     assert abs(t.target(c[-200:, 0]) - max(score, 0) * min(1, R.VOL_T / vol)) < 1e-12
+
+
+def test_trend_bot_panel():
+    import numpy as np
+    import trend_bot as t
+    rng = np.random.default_rng(1)
+    n, day = 760, np.datetime64("2025-01-01") + np.arange(760)
+    c = np.exp(np.cumsum(rng.normal(.001, .03, (n, 14)), 0))
+    c[-1, 5] = np.nan                                                        # delisted coin must not be traded
+    names = [f"C{i}USDT" for i in range(13)] + ["BTCUSDT"]
+    w = t.panel_weights(c, np.ones((n, 14)) * np.arange(1, 15), names, day)
+    assert set(w) == set(t.ACCOUNTS) and "C5USDT" not in w["T1"] and len(w["T1"]) == 10
+    assert all(0 <= x <= 1 for d in w.values() for x in d.values()) and all(sum(d.values()) <= 1 + 1e-9 for d in w.values())
+    assert abs(sum(w["E1"].values()) - sum(sum(w[k].values()) for k in ("T1", "T2", "N1")) / 3) < 1e-12
