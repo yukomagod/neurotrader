@@ -359,3 +359,43 @@ def test_quarterly_waits_for_futures_file(monkeypatch, tmp_path):
     files["futures"] = {1: 102.0}
     q.advance(s, dt.date(2026, 12, 26))
     assert s["day"] == "2026-12-25" and s["pos"]["symbol"] == "BTCUSD_270326"
+
+
+def test_trend_bot(monkeypatch, tmp_path):
+    import datetime as dt
+    import numpy as np
+    import pytest
+    import sys
+    import trend_bot as t
+    monkeypatch.setattr(t.cb, "LOG", str(tmp_path / "e.jsonl"))
+    up, down = np.exp(np.arange(200) * .01), np.exp(-np.arange(200) * .01)
+    assert t.target(up) == 1.0 and t.target(down) == 0.0                     # calm uptrend: fully in, never above 1; downtrend: cash
+    noisy = up * np.exp(np.where(np.arange(200) % 2, .05, -.05))
+    assert 0 < t.target(noisy) < 0.5                                         # volatile: smaller position
+    acc = lambda: {"cash": 100.0, "qty": {}, "peak": 100.0, "eq": 100.0, "week_eq": 100.0, "weights": {}}
+    s, P = {"acc": {"T1": acc(), "T2": acc()}}, {"BTCUSDT": 100.0}
+    calls = []
+    sig = lambda now: calls.append(now) or {"T1": {"BTCUSDT": .5}, "T2": {"BTCUSDT": 1.0}}
+    px = lambda syms: {x: P[x] for x in syms}
+    mon = dt.datetime(2026, 12, 28, 0, 5)
+    t.step(s, mon, sig, px)
+    t.step(s, mon + dt.timedelta(days=6), sig, px)
+    assert len(calls) == 1 and abs(s["acc"]["T1"]["eq"] - (100 - 50 * t.R.COST)) < 1e-9
+    P["BTCUSDT"] = 55.0                                                      # -45%: T2 hits the kill switch, T1 (half in cash) does not
+    t.step(s, mon + dt.timedelta(days=6, hours=1), sig, px)
+    assert s["acc"]["T2"]["killed"] and not s["acc"]["T2"]["qty"] and not s["acc"]["T1"].get("killed")
+    t.step(s, mon + dt.timedelta(days=7), sig, px)
+    assert len(calls) == 2 and not s["acc"]["T2"]["qty"]                     # stays in cash
+    sys.argv = ["trend_bot", "--mode", "live"]
+    with pytest.raises(SystemExit):
+        t.main()
+
+
+def test_trend_bot_matches_backtest_rule():
+    import numpy as np
+    import research24 as R
+    import trend_bot as t
+    c = np.exp(np.cumsum(np.random.default_rng(3).normal(.002, .03, 260)))[:, None]
+    vol = np.log(c[-60:, 0] / c[-61:-1, 0]).std() * 365 ** .5
+    score = sum(np.sign(c / R.lag(c, k) - 1)[-1, 0] for k in R.LB) / 3
+    assert abs(t.target(c[-200:, 0]) - max(score, 0) * min(1, R.VOL_T / vol)) < 1e-12

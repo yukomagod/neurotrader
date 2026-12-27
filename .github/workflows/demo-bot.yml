@@ -1,5 +1,5 @@
 name: demo-bot
-# Runs the current demo (quarterly_bot.py: PAPER, real prices, no orders) in GitHub Actions, in a chain of ~6h runs.
+# Runs the current demo (trend_bot.py, plus quarterly_bot.py in the background: PAPER, real prices, no orders) in GitHub Actions, in a chain of ~6h runs.
 # Needs repository secrets BINANCE_API_KEY and BINANCE_API_SECRET (TESTNET keys from testnet.binancefuture.com). Without them the job is skipped.
 # 24/7: every run ends after ~5h45m and immediately dispatches the next one (self-chain); the cron below is only a fallback if the chain breaks.
 # Between runs positions stay protected by the stop-loss/take-profit orders that live on the exchange.
@@ -48,6 +48,15 @@ jobs:
             tradebot/quarterly_events.jsonl
           key: demo-state-${{ github.run_id }}
           restore-keys: demo-state-
+      - name: restore trend state
+        if: steps.chk.outputs.ok == 'yes'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            tradebot/trend_state.json
+            tradebot/trend_events.jsonl
+          key: trend-state-${{ github.run_id }}
+          restore-keys: trend-state-
       - name: run bot (about 5h45m)
         id: bot
         if: steps.chk.outputs.ok == 'yes'
@@ -55,7 +64,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ( while sleep 3600; do bash publish_report.sh || true; done ) &
-          timeout 20700 python quarterly_bot.py --mode paper || [ $? -eq 124 ]
+          timeout 20700 python quarterly_bot.py --mode paper > quarterly.log 2>&1 &
+          timeout 20700 python trend_bot.py --mode paper || [ $? -eq 124 ]
       - name: save bot state
         if: always() && steps.chk.outputs.ok == 'yes'
         uses: actions/cache/save@v4
@@ -64,13 +74,22 @@ jobs:
             tradebot/quarterly_state.json
             tradebot/quarterly_events.jsonl
           key: demo-state-${{ github.run_id }}
+      - name: save trend state
+        if: always() && steps.chk.outputs.ok == 'yes'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            tradebot/trend_state.json
+            tradebot/trend_events.jsonl
+          key: trend-state-${{ github.run_id }}
       - name: summary
         if: always() && steps.chk.outputs.ok == 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          python paper_report.py --events quarterly_events.jsonl | tee -a "$GITHUB_STEP_SUMMARY"
+          tail -2 quarterly.log || true
+          python paper_report.py --events trend_events.jsonl | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           bash publish_report.sh || echo "report publish failed"
       - name: start the next run (24/7 chain)
