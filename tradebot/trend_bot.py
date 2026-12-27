@@ -1,9 +1,9 @@
-"""Demo (PAPER, no orders, no keys used): SLOW TREND FOLLOWING + NEURAL NETWORK, rounds 24-25 (research24.py, research25.py), on live Binance spot prices.
+"""Demo (PAPER, no orders, no keys used): SLOW TREND FOLLOWING + NEURAL NETWORK, rounds 24-26 (research24.py ... research26.py), on live Binance spot prices.
 Every Monday 00:00 UTC: score = mean sign of the 28/91/182-day return; weight = max(score, 0) * min(1, 40% / volatility) / number of coins; the rest is
-cash. No leverage, no shorts. Paper accounts: E1 (MAIN) = one third each of T1 (trend, the 10 most traded coins),
+cash. No shorts. Paper accounts: L2 (MAIN) = 2 x E1 (leverage 2, round 26); E1 = one third each of T1 (trend, the 10 most traded coins),
 T2 (trend, BTC only) and N1 (the network decides in/out for the same 10 coins); T1, T2 and N1 also run separately for comparison.
 Kill switch: an account that falls 40% below its peak goes to cash and stays there. Backtest 2019..2026-12, net: E1 23%/year, worst drawdown -20%,
-but 2022 -8%, 2025 -0.1%, 2026 +3%; coins ranked 11-30 (the fresh check) made much less. Losing years are normal for this rule. It is an edge in a backtest, not a guarantee.
+L2 45%/year, worst drawdown -37%, 2022 -16%, 2025 -3%, 2026 +3%; coins ranked 11-30 (the fresh check) made much less. Losing years are normal for this rule. It is an edge in a backtest, not a guarantee.
 usage: python trend_bot.py [--once]"""
 import sysutil  # noqa: F401
 import argparse
@@ -20,8 +20,10 @@ import bot
 import carry_bot as cb
 import research24 as R
 
-ACCOUNTS = ("E1", "T1", "T2", "N1")
-MAIN = "E1"
+ACCOUNTS = ("L2", "E1", "T1", "T2", "N1")
+MAIN = "L2"
+LEVERAGE = 2            # L2 = 2 x E1; E1 never exceeds 1, so the exposure stays <= 2 (project hard cap 3)
+FIN = 0.11              # yearly cost of the exposure above 100% (futures funding), as in the backtest
 KILL_DD = 0.40
 
 
@@ -78,7 +80,8 @@ def panel_weights(c, v, names, day):
     t1 = {names[j]: target(c[-200:, j]) / len(top) for j in top}
     t2 = {"BTCUSDT": target(c[-200:, 0])}
     n1 = {names[j]: float(pred[last, j] > 0) * min(1.0, R.VOL_T / vol[last, j]) / len(top) for j in top}
-    return {"T1": t1, "T2": t2, "N1": n1, "E1": {s: (t1.get(s, 0) + t2.get(s, 0) + n1.get(s, 0)) / 3 for s in {*t1, *t2}}}
+    e1 = {s: (t1.get(s, 0) + t2.get(s, 0) + n1.get(s, 0)) / 3 for s in {*t1, *t2}}
+    return {"T1": t1, "T2": t2, "N1": n1, "E1": e1, "L2": {s: LEVERAGE * w for s, w in e1.items()}}
 
 
 def signals(now):
@@ -111,7 +114,10 @@ def step(s, now, sig, px):
         s["week"] = wk
         cb.log("enter", symbol=MAIN, side=1, weights=w)
     p = px({x for a in s["acc"].values() for x in a["qty"]})
+    years = (now.timestamp() - s.get("t", now.timestamp())) / (365 * 86400)
+    s["t"] = now.timestamp()
     for n, a in s["acc"].items():
+        a["cash"] += min(a["cash"], 0) * FIN * years          # negative cash = the borrowed part
         eq = equity(a, p)
         a["peak"] = max(a["peak"], eq)
         if eq < a["peak"] * (1 - KILL_DD) and not a.get("killed"):
