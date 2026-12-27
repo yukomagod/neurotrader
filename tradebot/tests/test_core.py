@@ -412,5 +412,27 @@ def test_trend_bot_panel():
     names = [f"C{i}USDT" for i in range(13)] + ["BTCUSDT"]
     w = t.panel_weights(c, np.ones((n, 14)) * np.arange(1, 15), names, day)
     assert set(w) == set(t.ACCOUNTS) and "C5USDT" not in w["T1"] and len(w["T1"]) == 10
-    assert all(0 <= x <= 1 for d in w.values() for x in d.values()) and all(sum(d.values()) <= 1 + 1e-9 for d in w.values())
+    assert all(x >= 0 for d in w.values() for x in d.values()) and all(sum(d.values()) <= (t.LEVERAGE if k == "L2" else 1) + 1e-9 for k, d in w.items())
+    assert t.LEVERAGE <= 3 and all(abs(w["L2"][k] - 2 * w["E1"][k]) < 1e-12 for k in w["E1"])
     assert abs(sum(w["E1"].values()) - sum(sum(w[k].values()) for k in ("T1", "T2", "N1")) / 3) < 1e-12
+
+
+def test_trend_bot_leverage(monkeypatch, tmp_path):
+    import datetime as dt
+    import trend_bot as t
+    monkeypatch.setattr(t.cb, "LOG", str(tmp_path / "e.jsonl"))
+    s = {"acc": {"L2": {"cash": 100.0, "qty": {}, "peak": 100.0, "eq": 100.0, "week_eq": 100.0, "weights": {}}}}
+    P, now = {"BTCUSDT": 100.0}, dt.datetime(2026, 12, 28, 0, 5)
+    sig, px = (lambda n: {"L2": {"BTCUSDT": 2.0}}), (lambda syms: {x: P[x] for x in syms})
+    t.step(s, now, sig, px)
+    e0 = s["acc"]["L2"]["eq"]
+    assert abs(e0 - (100 - 200 * t.R.COST)) < 1e-9 and s["acc"]["L2"]["cash"] < 0
+    t.step(s, now + dt.timedelta(days=1), sig, px)                           # one day of financing on ~100 borrowed
+    assert abs(e0 - s["acc"]["L2"]["eq"] - 100.24 * t.FIN / 365) < 1e-6
+    P["BTCUSDT"] = 90.0
+    t.step(s, now + dt.timedelta(days=1), sig, px)
+    assert 79.6 < s["acc"]["L2"]["eq"] < 79.8                                # -10% price = -20% equity
+    P["BTCUSDT"] = 79.0
+    t.step(s, now + dt.timedelta(days=1), sig, px)                           # -42%: kill switch, everything sold, no debt left
+    a = s["acc"]["L2"]
+    assert a["killed"] and not a["qty"] and a["cash"] > 50

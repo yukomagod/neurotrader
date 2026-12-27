@@ -21,9 +21,11 @@ FIN = 0.11
 warnings.simplefilter("ignore")
 
 
-def main():
+def build():
+    """Prices and the weekly weights of every part (also used by research26.py)."""
     c, v, names, day = R.data()
     o = [names.index("BTCUSDT")] + [j for j in range(len(names)) if names[j] != "BTCUSDT"]
+    names = [names[j] for j in o]
     c, v, year = c[:, o], v[:, o], day.astype("M8[Y]").astype(int) + 1970
     with np.errstate(all="ignore"):
         lr = np.log(c / R.lag(c, 1))
@@ -53,6 +55,12 @@ def main():
     T2 = part(lambda i: [0], tr)
     F1, F2 = part(lambda i: rk[i][10:30], tr), part(lambda i: rk[i][10:30], nn)
     mix = lambda *p: {i: sum(q[i] for q in p) / len(p) for i in sundays}
+    return dict(c=c, lr=lr, names=names, day=day, year=year, i0=i0, i1=i1, S=S, T1=T1, T2=T2, N1=N1, E=mix(T1, T2, N1), F=mix(F1, F2))
+
+
+def main():
+    b = build()
+    c, lr, year, i0, i1, S, T1, T2, N1, E, F = (b[k] for k in ("c", "lr", "year", "i0", "i1", "S", "T1", "T2", "N1", "E", "F"))
 
     def scaled(w, target, cap):
         out = {}
@@ -73,7 +81,6 @@ def main():
             cur = w[i].sum() if i in w else cur
             g[i - i0] = cur
         return r - np.maximum(g - 1, 0) * FIN / 365, turn, g
-    E, F = mix(T1, T2, N1), mix(F1, F2)
     P = {"T1": (T1, None), "T2": (T2, None), "N1": (N1, None), "E1": (E, F), "E2": (scaled(E, .25, 2), scaled(F, .25, 2)), "E3": (scaled(E, .40, 3), scaled(F, .40, 3))}
     rng, res, base = np.random.default_rng(0), {}, None
     corr = np.corrcoef([run(x)[0] for x in (T1, T2, N1)])
